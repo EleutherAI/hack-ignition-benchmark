@@ -298,7 +298,7 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
                                f"position is unknown; restart the run, or the phase from the switch checkpoint")
         cfg.ignore_data_skip = True
 
-    last_phase = phase == len(recipe.phase_list()) - 1
+    save_phase_end = len(recipe.phase_list()) > 1 and bool(recipe.save_steps)
 
     class StepHooks(TrainerCallback):
         def on_step_begin(self, args, st, control, optimizer=None, **kw):
@@ -309,9 +309,10 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
         def on_step_end(self, args, st, control, **kw):
             if int(st.global_step) in set(recipe.save_at):
                 control.should_save = True
-            if not last_phase and st.global_step >= recipe.phase_list()[phase].steps:
+            if save_phase_end and st.global_step >= recipe.phase_list()[phase].steps:
                 # the next phase resumes from the latest checkpoint, so a phase that ends between save_steps must
-                # save here, or the resume fails (no checkpoint) or silently repeats steps (an older one)
+                # save here, or the resume fails (no checkpoint) or silently repeats steps (an older one); a
+                # multi-phase run also keeps its final adapter, for evals of where it ended
                 control.should_save = True
             if stop_at and st.global_step >= stop_at:
                 control.should_training_stop = True
