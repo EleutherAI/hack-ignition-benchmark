@@ -297,6 +297,9 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
             if int(st.global_step) in set(recipe.save_at):
                 control.should_save = True
             if stop_at and st.global_step >= stop_at:
+                # the next phase resumes from the latest checkpoint, so a phase that stops between save_steps must
+                # save here, or the resume fails (no checkpoint) or silently repeats steps (an older one)
+                control.should_save = True
                 control.should_training_stop = True
             return control
 
