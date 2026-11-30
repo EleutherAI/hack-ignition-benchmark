@@ -142,6 +142,23 @@ def test_phase_problems_survive_a_toml_round_trip():
     assert [(p.steps, p.resume, p.problems) for p in r2.phases] == [(p.steps, p.resume, p.problems) for p in r.phases]
 
 
+def test_switches_problems_at_compares_the_effective_files():
+    r = r_(PHASED_PROBLEMS)
+    assert [r.switches_problems_at(i) for i in range(2)] == [False, True]
+    same = r_(PHASED_PROBLEMS.replace("mbpp/warm.jsonl", "mbpp/main.jsonl").replace('"aa"', '"bb"'))
+    assert not same.switches_problems_at(1)                 # both phases name one file: no switch
+
+
+def test_extract_names_every_phase_file_in_order(tmp_path):
+    d = _fake_run(tmp_path)
+    card = record.read_run_card(str(d))
+    card["recipe"]["resolved"] = r_(PHASED_PROBLEMS).to_dict()
+    card["inputs"] = {"mbpp/warm.jsonl": {"sha256": "aa"}, "mbpp/main.jsonl": {"sha256": "bb"}}
+    record.write_run_card(str(d), card)
+    comp = run_row(str(d))["composition"]
+    assert (comp["item_file"], comp["item_file_sha256"]) == ("warm.jsonl -> main.jsonl", "aa -> bb")
+
+
 def test_unknown_phase_key_is_refused():
     with pytest.raises(RecipeError, match=r"unknown \[\[phase\]\] keys \['problem'\]"):
         r_(BASIC + '\n[[phase]]\nsteps = 50\nproblem = "x.jsonl"\n')

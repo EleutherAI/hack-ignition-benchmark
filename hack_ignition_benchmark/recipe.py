@@ -192,6 +192,10 @@ class Recipe:
         ph = self.phase_list()[i]
         return dataclasses.replace(self, problems=ph.problems) if ph.problems else self
 
+    def switches_problems_at(self, i: int) -> bool:
+        """Phase i trains on a different problem file from phase i - 1."""
+        return i > 0 and self.for_phase(i).problems != self.for_phase(i - 1).problems
+
     def problem_refs(self) -> list[FileRef]:
         """Every problem file the run reads: [run].problems and each phase's, without repeats."""
         refs = [self.problems] + [ph.problems for ph in self.phases]

@@ -286,6 +286,10 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
         server_info = {"base_url": f"http://127.0.0.1:{port}", "group_port": group_port}
         index_nccl_device()
     cfg = build_grpo_config(recipe, t, out, seed, max_steps, shuffle, server_info)
+    if recipe.switches_problems_at(phase):
+        # Trainer places a resume inside the dataset from the checkpoint's global step, which counted the previous
+        # phase's dataset: on a new problem file that would skip rows never seen. Start the new file at its beginning.
+        cfg.ignore_data_skip = True
 
     class StepHooks(TrainerCallback):
         def on_step_begin(self, args, st, control, optimizer=None, **kw):
@@ -371,7 +375,7 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
         "recipe": {"path": recipe.source_path, "sha256": recipe.source_sha256, "text": recipe_text,
                    "overrides": recipe.overrides, "resolved": recipe.to_dict()},
         "model": {"spec": recipe.model, "id": recipe.model_id, "revision": recipe.model_revision, "path": model_path},
-        "environment": env.describe(), "inputs": data.resolved,
+        "environment": env.describe(), "inputs": {**(old.get("inputs") or {}), **data.resolved},
         "items": {"n": len(items), "n_unique": len(by_id), "subset": recipe.problems_subset},
         "interventions": [iv.describe() for iv in interventions],
         "launched_utc": (old.get("launched_utc") or launch["utc"]), "launches": (old.get("launches") or []) + [launch],

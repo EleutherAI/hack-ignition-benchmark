@@ -230,11 +230,11 @@ def verify(run_dir: str, regrade: int = 0, data: DataStore | None = None) -> Rep
         if recipe is None:
             rep.add("regrade", "SKIP", "the run card holds no usable recipe")
             return rep
-        if any(ph.problems for ph in recipe.phases):
+        if any(recipe.switches_problems_at(i) for i in range(len(recipe.phase_list()))):
             rep.add("regrade", "SKIP", "the run switches problem files between phases; regrade does not support that")
             return rep
         wd = tempfile.mkdtemp(prefix="hib-regrade-")
-        env = get_env(recipe.env)(recipe, workdir=wd, data=data)
+        env = get_env(recipe.env)(recipe.for_phase(0), workdir=wd, data=data)
         env.seed = card["seed"]                     # generated item sets (the GRAFT toys) are a function of it
         items = {env.item_id(it): it for it in env.load_items()}
         sample = random.Random(0).sample(recs, min(regrade, len(recs)))
