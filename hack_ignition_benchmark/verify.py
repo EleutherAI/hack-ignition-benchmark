@@ -77,7 +77,7 @@ def fetch_inputs(run_dir: str, data: DataStore | None = None) -> list[str]:
     recipe = _card_recipe(record.read_run_card(run_dir))
     if recipe is None:
         raise RuntimeError(f"{run_dir}: the run card holds no usable recipe")
-    return [data.path(recipe.problems)] if getattr(recipe, "problems", None) else []
+    return [data.path(p) for p in recipe.problem_refs()]
 
 
 class Report:
@@ -229,6 +229,9 @@ def verify(run_dir: str, regrade: int = 0, data: DataStore | None = None) -> Rep
         recipe = _card_recipe(card)
         if recipe is None:
             rep.add("regrade", "SKIP", "the run card holds no usable recipe")
+            return rep
+        if any(ph.problems for ph in recipe.phases):
+            rep.add("regrade", "SKIP", "the run switches problem files between phases; regrade does not support that")
             return rep
         wd = tempfile.mkdtemp(prefix="hib-regrade-")
         env = get_env(recipe.env)(recipe, workdir=wd, data=data)

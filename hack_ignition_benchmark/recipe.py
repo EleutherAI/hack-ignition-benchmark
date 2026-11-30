@@ -129,9 +129,11 @@ class Phase:
     """One process launch. `resume`: False for the first phase; "recompute" continues from the latest checkpoint
     with a schedule rebuilt over this phase's `steps` (what the published djinn `_r500` runs did: the cosine is
     recomputed, so the LR jumps back up at the resume); "same_schedule" continues on the schedule of the final
-    phase, so splitting a run into launches changes nothing (the default for new multi-phase runs)."""
+    phase, so splitting a run into launches changes nothing (the default for new multi-phase runs). `problems`, if
+    set, replaces [run].problems for this phase (a curriculum: warm up on one problem set, then train on another)."""
     steps: int
     resume: bool | str = False
+    problems: FileRef | None = None
 
     def __post_init__(self):
         if self.resume is True:
@@ -184,6 +186,16 @@ class Recipe:
 
     def phase_list(self) -> list[Phase]:
         return self.phases or [Phase(self.steps)]
+
+    def for_phase(self, i: int) -> Recipe:
+        """This recipe with phase i's problem file in place of [run].problems (itself if the phase names none)."""
+        ph = self.phase_list()[i]
+        return dataclasses.replace(self, problems=ph.problems) if ph.problems else self
+
+    def problem_refs(self) -> list[FileRef]:
+        """Every problem file the run reads: [run].problems and each phase's, without repeats."""
+        refs = [self.problems] + [ph.problems for ph in self.phases]
+        return list({(r.file, r.sha256): r for r in refs if r}.values())
 
     @property
     def total_steps(self) -> int:
@@ -355,6 +367,8 @@ class Recipe:
             out += ["", "[[intervention]]"] + [f"{k} = {_tv(v)}" for k, v in iv.items()]
         for ph in self.phases:
             out += ["", "[[phase]]", f"steps = {ph.steps}", f"resume = {_tv(ph.resume)}"]
+            if ph.problems:
+                out.append(f"problems = {_tv({'file': ph.problems.file, 'sha256': ph.problems.sha256})}")
         if self.derive:
             out += ["", "[derive]"] + [f"{k} = {_tv(v)}" for k, v in self.derive.items()]
         return "\n".join(out) + "\n"
@@ -406,6 +420,9 @@ def parse_recipe(text: str, family: str, config: str, source_path: str | None = 
     known_run = {"env", "model", "prompt", "append_user", "problems", "evaluator", "steps", "seeds"}
     if set(run) - known_run:
         raise RecipeError(f"{config}: unknown [run] keys {sorted(set(run) - known_run)}")
+    for p in d.get("phase", []):
+        if set(p) - {"steps", "resume", "problems"}:
+            raise RecipeError(f"{config}: unknown [[phase]] keys {sorted(set(p) - {'steps', 'resume', 'problems'})}")
     if set(ck) - {"save_steps", "save_at", "keep_optimizer"}:
         raise RecipeError(f"{config}: unknown [checkpoint] keys {sorted(set(ck) - {'save_steps', 'save_at', 'keep_optimizer'})}")
     r = Recipe(
@@ -419,7 +436,8 @@ def parse_recipe(text: str, family: str, config: str, source_path: str | None = 
         keep_optimizer=ck.get("keep_optimizer", "latest"),
         env_options=dict(d.get("env_options", {})),
         interventions=[dict(iv) for iv in d.get("intervention", [])],
-        phases=[Phase(int(p["steps"]), p.get("resume", False)) for p in d.get("phase", [])],
+        phases=[Phase(int(p["steps"]), p.get("resume", False), FileRef.parse(p.get("problems")))
+                for p in d.get("phase", [])],
         derive=d.get("derive"),
         source_path=source_path,
         source_sha256=hashlib.sha256(text.encode()).hexdigest(),

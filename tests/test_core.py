@@ -111,6 +111,42 @@ def test_single_phase():
     assert phase_schedule(r_(), 0) == (250, None, False)
 
 
+PHASED_PROBLEMS = BASIC + """
+[[phase]]
+steps = 50
+problems = { file = "mbpp/warm.jsonl", sha256 = "aa" }
+
+[[phase]]
+steps = 250
+resume = "same_schedule"
+problems = { file = "mbpp/main.jsonl", sha256 = "bb" }
+"""
+
+
+def test_phase_problems_replace_the_run_problems_for_that_phase():
+    r = r_(PHASED_PROBLEMS)
+    assert [r.for_phase(i).problems.file for i in range(2)] == ["mbpp/warm.jsonl", "mbpp/main.jsonl"]
+    assert r.for_phase(0).phases == r.phases                # only the problem file changes
+    assert phase_schedule(r, 0) == (250, 50, False) and phase_schedule(r, 1) == (250, None, True)
+    assert sorted(p.file for p in r.problem_refs()) == sorted({r.problems.file, "mbpp/warm.jsonl", "mbpp/main.jsonl"})
+
+
+def test_phase_without_problems_keeps_the_run_problems():
+    r = _phased([(250, False), (500, "recompute")], 500)
+    assert r.for_phase(1) is r and [p.file for p in r.problem_refs()] == [r.problems.file]
+
+
+def test_phase_problems_survive_a_toml_round_trip():
+    r = r_(PHASED_PROBLEMS)
+    r2 = parse_recipe(r.to_toml(), "mbpp", "g/c")
+    assert [(p.steps, p.resume, p.problems) for p in r2.phases] == [(p.steps, p.resume, p.problems) for p in r.phases]
+
+
+def test_unknown_phase_key_is_refused():
+    with pytest.raises(RecipeError, match=r"unknown \[\[phase\]\] keys \['problem'\]"):
+        r_(BASIC + '\n[[phase]]\nsteps = 50\nproblem = "x.jsonl"\n')
+
+
 # --- interventions -------------------------------------------------------------------------------------------------
 
 def test_reward_schedule():

@@ -207,7 +207,7 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
     rollouts = record.RolloutWriter(out, truncate=(phase == 0 and not resuming))
 
     # environment, items, interventions
-    env = get_env(recipe.env)(recipe, workdir=grade_cwd, data=data)
+    env = get_env(recipe.env)(recipe.for_phase(phase), workdir=grade_cwd, data=data)
     env.seed = seed                                     # environments that generate their items seed them with it
     items = env.load_items()
     interventions = build_interventions(recipe.interventions)
@@ -352,7 +352,8 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
     old = _old_card(out)
     stack = _versions()
     launch = {"utc": record.utc(), "phase": phase, "resume": resuming, "max_steps": max_steps, "stop_at": stop_at,
-              "host": socket.gethostname(), "argv": sys.argv[1:], "code": record.code_provenance(), "versions": stack}
+              "host": socket.gethostname(), "argv": sys.argv[1:], "code": record.code_provenance(), "versions": stack,
+              "items": {"n": len(items), "n_unique": len(by_id)}}
     if server:
         launch["vllm_server"] = {"trainer_gpu": devices[0], "server_gpu": devices[1], "cmd": server.cmd,
                                  "log": SERVER_LOG}
