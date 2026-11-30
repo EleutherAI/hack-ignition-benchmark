@@ -147,6 +147,14 @@ def test_switches_problems_at_compares_the_effective_files():
     assert [r.switches_problems_at(i) for i in range(2)] == [False, True]
     same = r_(PHASED_PROBLEMS.replace("mbpp/warm.jsonl", "mbpp/main.jsonl").replace('"aa"', '"bb"'))
     assert not same.switches_problems_at(1)                 # both phases name one file: no switch
+    unpinned = r_(PHASED_PROBLEMS.replace('problems = { file = "mbpp/main.jsonl", sha256 = "bb" }',
+                                          'problems = "mbpp/warm.jsonl"'))
+    assert not unpinned.switches_problems_at(1)             # the same path, pinned once and once not
+
+
+def test_switching_files_needs_a_shuffled_order():
+    with pytest.raises(RecipeError, match="need dataset_order"):
+        r_(PHASED_PROBLEMS.replace("save_steps = 25", 'save_steps = 25\n[train]\ndataset_order = "file"'))
 
 
 def test_extract_names_every_phase_file_in_order(tmp_path):

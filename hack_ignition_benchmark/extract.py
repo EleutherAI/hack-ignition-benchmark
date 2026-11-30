@@ -144,8 +144,9 @@ def run_row(run_dir: str) -> dict:
     env = card.get("environment") or {}
     inputs = card.get("inputs") or {}
     # the file each phase trained on, in order (a phase's own problems replace [run].problems)
-    files = list(dict.fromkeys(f for f in ((ph.get("problems") or resolved.get("problems") or {}).get("file")
-                                           for ph in resolved.get("phases") or [{}]) if f))
+    files = [f for f in ((ph.get("problems") or resolved.get("problems") or {}).get("file")
+                         for ph in resolved.get("phases") or [{}]) if f]
+    files = [f for k, f in enumerate(files) if k == 0 or f != files[k - 1]]     # a return to an earlier file stays
     shas = [(inputs.get(f) or {}).get("sha256") for f in files]
     comp = {"item_file": " -> ".join(os.path.basename(f) for f in files) or None,
             "item_file_sha256": " -> ".join(s or "?" for s in shas) if len(files) > 1 else (shas[0] if shas else None),

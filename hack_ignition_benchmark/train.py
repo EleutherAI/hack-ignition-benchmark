@@ -286,9 +286,9 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
         server_info = {"base_url": f"http://127.0.0.1:{port}", "group_port": group_port}
         index_nccl_device()
     cfg = build_grpo_config(recipe, t, out, seed, max_steps, shuffle, server_info)
-    if recipe.switches_problems_at(phase):
+    if recipe.switches_problems_at(phase) and record.checkpoints(out)[-1][0] == recipe.phase_list()[phase - 1].steps:
         # Trainer places a resume inside the dataset from the checkpoint's global step, which counted the previous
-        # phase's dataset: on a new problem file that would skip rows never seen. Start the new file at its beginning.
+        # phase's dataset: start a new problem file at its beginning (a retry from inside this phase keeps its place)
         cfg.ignore_data_skip = True
 
     class StepHooks(TrainerCallback):

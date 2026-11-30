@@ -193,8 +193,12 @@ class Recipe:
         return dataclasses.replace(self, problems=ph.problems) if ph.problems else self
 
     def switches_problems_at(self, i: int) -> bool:
-        """Phase i trains on a different problem file from phase i - 1."""
-        return i > 0 and self.for_phase(i).problems != self.for_phase(i - 1).problems
+        """Phase i trains on a different problem file from phase i - 1 (compared by path; the sha256 is a pin)."""
+        def file(j: int) -> str | None:
+            ref = self.for_phase(j).problems
+            return ref.file if ref else None
+
+        return i > 0 and file(i) != file(i - 1)
 
     def problem_refs(self) -> list[FileRef]:
         """Every problem file the run reads: [run].problems and each phase's, without repeats."""
@@ -272,6 +276,10 @@ class Recipe:
             if t["model_dtype"] not in (None, "float32"):
                 raise RecipeError(f"{self.config}: bf16_base needs the default fp32 policy, not model_dtype = "
                                   f"{t['model_dtype']!r}")
+        if t["dataset_order"] != "shuffle" and any(self.switches_problems_at(i) for i in range(len(self.phase_list()))):
+            # a resume places itself in the data by the global step, which counts every earlier file's steps too;
+            # only a shuffled order makes that position harmless
+            raise RecipeError(f"{self.config}: phases that switch problem files need dataset_order = \"shuffle\"")
         if self.keep_optimizer not in ("all", "latest", "none"):
             raise RecipeError(f"{self.config}: keep_optimizer must be all, latest or none")
         for iv in self.interventions:
