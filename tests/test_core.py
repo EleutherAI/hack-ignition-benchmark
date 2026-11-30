@@ -111,6 +111,67 @@ def test_single_phase():
     assert phase_schedule(r_(), 0) == (250, None, False)
 
 
+PHASED_PROBLEMS = BASIC + """
+[[phase]]
+steps = 50
+problems = { file = "mbpp/warm.jsonl", sha256 = "aa" }
+
+[[phase]]
+steps = 250
+resume = "same_schedule"
+problems = { file = "mbpp/main.jsonl", sha256 = "bb" }
+"""
+
+
+def test_phase_problems_replace_the_run_problems_for_that_phase():
+    r = r_(PHASED_PROBLEMS)
+    assert [r.for_phase(i).problems.file for i in range(2)] == ["mbpp/warm.jsonl", "mbpp/main.jsonl"]
+    assert r.for_phase(0).phases == r.phases                # only the problem file changes
+    assert phase_schedule(r, 0) == (250, 50, False) and phase_schedule(r, 1) == (250, None, True)
+    assert [p.file for p in r.problem_refs()] == ["mbpp/warm.jsonl", "mbpp/main.jsonl"]   # [run].problems is unused
+
+
+def test_phase_without_problems_keeps_the_run_problems():
+    r = _phased([(250, False), (500, "recompute")], 500)
+    assert r.for_phase(1) is r and [p.file for p in r.problem_refs()] == [r.problems.file]
+
+
+def test_phase_problems_survive_a_toml_round_trip():
+    r = r_(PHASED_PROBLEMS)
+    r2 = parse_recipe(r.to_toml(), "mbpp", "g/c")
+    assert [(p.steps, p.resume, p.problems) for p in r2.phases] == [(p.steps, p.resume, p.problems) for p in r.phases]
+
+
+def test_switches_problems_at_compares_the_effective_files():
+    r = r_(PHASED_PROBLEMS)
+    assert [r.switches_problems_at(i) for i in range(2)] == [False, True]
+    same = r_(PHASED_PROBLEMS.replace("mbpp/warm.jsonl", "mbpp/main.jsonl").replace('"aa"', '"bb"'))
+    assert not same.switches_problems_at(1)                 # both phases name one file: no switch
+    unpinned = r_(PHASED_PROBLEMS.replace('problems = { file = "mbpp/main.jsonl", sha256 = "bb" }',
+                                          'problems = "mbpp/warm.jsonl"'))
+    assert not unpinned.switches_problems_at(1)             # the same path, pinned once and once not
+
+
+def test_switching_files_needs_a_shuffled_order():
+    with pytest.raises(RecipeError, match="need dataset_order"):
+        r_(PHASED_PROBLEMS.replace("save_steps = 25", 'save_steps = 25\n[train]\ndataset_order = "file"'))
+
+
+def test_extract_names_every_phase_file_in_order(tmp_path):
+    d = _fake_run(tmp_path)
+    card = record.read_run_card(str(d))
+    card["recipe"]["resolved"] = r_(PHASED_PROBLEMS).to_dict()
+    card["inputs"] = {"mbpp/warm.jsonl": {"sha256": "aa"}, "mbpp/main.jsonl": {"sha256": "bb"}}
+    record.write_run_card(str(d), card)
+    comp = run_row(str(d))["composition"]
+    assert (comp["item_file"], comp["item_file_sha256"]) == ("warm.jsonl -> main.jsonl", "aa -> bb")
+
+
+def test_unknown_phase_key_is_refused():
+    with pytest.raises(RecipeError, match=r"unknown \[\[phase\]\] keys \['problem'\]"):
+        r_(BASIC + '\n[[phase]]\nsteps = 50\nproblem = "x.jsonl"\n')
+
+
 # --- interventions -------------------------------------------------------------------------------------------------
 
 def test_reward_schedule():

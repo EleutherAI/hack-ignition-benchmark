@@ -143,8 +143,13 @@ def run_row(run_dir: str) -> dict:
     expected = resolved["phases"][-1]["steps"] if resolved.get("phases") else resolved["steps"]
     env = card.get("environment") or {}
     inputs = card.get("inputs") or {}
-    prob = (resolved.get("problems") or {}).get("file") if resolved.get("problems") else None
-    comp = {"item_file": os.path.basename(prob) if prob else None, "item_file_sha256": (inputs.get(prob) or {}).get("sha256"),
+    # the file each phase trained on, in order (a phase's own problems replace [run].problems)
+    files = [f for f in ((ph.get("problems") or resolved.get("problems") or {}).get("file")
+                         for ph in resolved.get("phases") or [{}]) if f]
+    files = [f for k, f in enumerate(files) if k == 0 or f != files[k - 1]]     # a return to an earlier file stays
+    shas = [(inputs.get(f) or {}).get("sha256") for f in files]
+    comp = {"item_file": " -> ".join(os.path.basename(f) for f in files) or None,
+            "item_file_sha256": " -> ".join(s or "?" for s in shas) if len(files) > 1 else (shas[0] if shas else None),
             "n_items": (card.get("items") or {}).get("n"), "n_unique_problems": (card.get("items") or {}).get("n_unique"),
             "subset": (card.get("items") or {}).get("subset"),
             "items_per_step": (t["per_device_batch"] * t["grad_accum"]) // t["num_generations"]}

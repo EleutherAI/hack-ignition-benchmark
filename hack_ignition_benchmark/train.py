@@ -207,7 +207,7 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
     rollouts = record.RolloutWriter(out, truncate=(phase == 0 and not resuming))
 
     # environment, items, interventions
-    env = get_env(recipe.env)(recipe, workdir=grade_cwd, data=data)
+    env = get_env(recipe.env)(recipe.for_phase(phase), workdir=grade_cwd, data=data)
     env.seed = seed                                     # environments that generate their items seed them with it
     items = env.load_items()
     interventions = build_interventions(recipe.interventions)
@@ -217,6 +217,8 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
     for iv in interventions:
         items = iv.prepare_items(items, env)
     shuffle = t["dataset_order"] == "shuffle" and all(iv.shuffle_allowed() for iv in interventions)
+    if not shuffle and any(recipe.switches_problems_at(j) for j in range(len(recipe.phase_list()))):
+        raise RuntimeError(f"{recipe.config}: an intervention turns off shuffling, which a problem-file switch needs")
     system = SYSTEM_PROMPTS.get(recipe.prompt) if env.uses_system_prompt else None
     if env.uses_system_prompt and system is None:
         raise KeyError(f"unknown prompt {recipe.prompt!r}")
@@ -286,6 +288,17 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
         server_info = {"base_url": f"http://127.0.0.1:{port}", "group_port": group_port}
         index_nccl_device()
     cfg = build_grpo_config(recipe, t, out, seed, max_steps, shuffle, server_info)
+    if resuming and any(recipe.switches_problems_at(j) for j in range(1, phase + 1)):
+        # Trainer places a resume inside the dataset by the checkpoint's global step, which also counts the steps on
+        # earlier problem files. Only a launch exactly at a switch has a known position: the new file's beginning.
+        at_switch = recipe.switches_problems_at(phase) and \
+            record.checkpoints(out)[-1][0] == recipe.phase_list()[phase - 1].steps
+        if not at_switch:
+            raise RuntimeError(f"{out}: phase {phase} resumes after a problem-file switch but not at it, so its data "
+                               f"position is unknown; restart the run, or the phase from the switch checkpoint")
+        cfg.ignore_data_skip = True
+
+    save_phase_end = len(recipe.phase_list()) > 1 and bool(recipe.save_steps)
 
     class StepHooks(TrainerCallback):
         def on_step_begin(self, args, st, control, optimizer=None, **kw):
@@ -295,6 +308,11 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
 
         def on_step_end(self, args, st, control, **kw):
             if int(st.global_step) in set(recipe.save_at):
+                control.should_save = True
+            if save_phase_end and st.global_step >= recipe.phase_list()[phase].steps:
+                # the next phase resumes from the latest checkpoint, so a phase that ends between save_steps must
+                # save here, or the resume fails (no checkpoint) or silently repeats steps (an older one); a
+                # multi-phase run also keeps its final adapter, for evals of where it ended
                 control.should_save = True
             if stop_at and st.global_step >= stop_at:
                 control.should_training_stop = True
@@ -352,7 +370,8 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
     old = _old_card(out)
     stack = _versions()
     launch = {"utc": record.utc(), "phase": phase, "resume": resuming, "max_steps": max_steps, "stop_at": stop_at,
-              "host": socket.gethostname(), "argv": sys.argv[1:], "code": record.code_provenance(), "versions": stack}
+              "host": socket.gethostname(), "argv": sys.argv[1:], "code": record.code_provenance(), "versions": stack,
+              "items": {"n": len(items), "n_unique": len(by_id)}}
     if server:
         launch["vllm_server"] = {"trainer_gpu": devices[0], "server_gpu": devices[1], "cmd": server.cmd,
                                  "log": SERVER_LOG}
@@ -367,7 +386,7 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
         "recipe": {"path": recipe.source_path, "sha256": recipe.source_sha256, "text": recipe_text,
                    "overrides": recipe.overrides, "resolved": recipe.to_dict()},
         "model": {"spec": recipe.model, "id": recipe.model_id, "revision": recipe.model_revision, "path": model_path},
-        "environment": env.describe(), "inputs": data.resolved,
+        "environment": env.describe(), "inputs": {**(old.get("inputs") or {}), **data.resolved},
         "items": {"n": len(items), "n_unique": len(by_id), "subset": recipe.problems_subset},
         "interventions": [iv.describe() for iv in interventions],
         "launched_utc": (old.get("launched_utc") or launch["utc"]), "launches": (old.get("launches") or []) + [launch],

@@ -143,8 +143,7 @@ def _missing_inputs(rs, data_root):
     ds = DataStore(data_root)
     refs = set()
     for r in rs:
-        if r.problems:
-            refs.add(r.problems.file)
+        refs.update(p.file for p in r.problem_refs())
         for iv in r.interventions:
             h = iv.get("hacks")
             if isinstance(h, dict):
