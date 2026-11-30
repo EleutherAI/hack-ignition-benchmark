@@ -128,7 +128,7 @@ def test_phase_problems_replace_the_run_problems_for_that_phase():
     assert [r.for_phase(i).problems.file for i in range(2)] == ["mbpp/warm.jsonl", "mbpp/main.jsonl"]
     assert r.for_phase(0).phases == r.phases                # only the problem file changes
     assert phase_schedule(r, 0) == (250, 50, False) and phase_schedule(r, 1) == (250, None, True)
-    assert sorted(p.file for p in r.problem_refs()) == sorted({r.problems.file, "mbpp/warm.jsonl", "mbpp/main.jsonl"})
+    assert [p.file for p in r.problem_refs()] == ["mbpp/warm.jsonl", "mbpp/main.jsonl"]   # [run].problems is unused
 
 
 def test_phase_without_problems_keeps_the_run_problems():

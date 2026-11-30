@@ -201,8 +201,8 @@ class Recipe:
         return i > 0 and file(i) != file(i - 1)
 
     def problem_refs(self) -> list[FileRef]:
-        """Every problem file the run reads: [run].problems and each phase's, without repeats."""
-        refs = [self.problems] + [ph.problems for ph in self.phases]
+        """Every problem file the run reads (each phase's own, else [run].problems), without repeats."""
+        refs = [self.for_phase(i).problems for i in range(len(self.phase_list()))]
         return list({(r.file, r.sha256): r for r in refs if r}.values())
 
     @property
