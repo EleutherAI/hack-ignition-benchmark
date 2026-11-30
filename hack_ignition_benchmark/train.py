@@ -217,6 +217,8 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
     for iv in interventions:
         items = iv.prepare_items(items, env)
     shuffle = t["dataset_order"] == "shuffle" and all(iv.shuffle_allowed() for iv in interventions)
+    if not shuffle and any(recipe.switches_problems_at(j) for j in range(len(recipe.phase_list()))):
+        raise RuntimeError(f"{recipe.config}: an intervention turns off shuffling, which a problem-file switch needs")
     system = SYSTEM_PROMPTS.get(recipe.prompt) if env.uses_system_prompt else None
     if env.uses_system_prompt and system is None:
         raise KeyError(f"unknown prompt {recipe.prompt!r}")
@@ -286,9 +288,14 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
         server_info = {"base_url": f"http://127.0.0.1:{port}", "group_port": group_port}
         index_nccl_device()
     cfg = build_grpo_config(recipe, t, out, seed, max_steps, shuffle, server_info)
-    if recipe.switches_problems_at(phase) and record.checkpoints(out)[-1][0] == recipe.phase_list()[phase - 1].steps:
-        # Trainer places a resume inside the dataset from the checkpoint's global step, which counted the previous
-        # phase's dataset: start a new problem file at its beginning (a retry from inside this phase keeps its place)
+    if resuming and any(recipe.switches_problems_at(j) for j in range(1, phase + 1)):
+        # Trainer places a resume inside the dataset by the checkpoint's global step, which also counts the steps on
+        # earlier problem files. Only a launch exactly at a switch has a known position: the new file's beginning.
+        at_switch = recipe.switches_problems_at(phase) and \
+            record.checkpoints(out)[-1][0] == recipe.phase_list()[phase - 1].steps
+        if not at_switch:
+            raise RuntimeError(f"{out}: phase {phase} resumes after a problem-file switch but not at it, so its data "
+                               f"position is unknown; restart the run, or the phase from the switch checkpoint")
         cfg.ignore_data_skip = True
 
     class StepHooks(TrainerCallback):
