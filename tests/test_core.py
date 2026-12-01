@@ -86,6 +86,10 @@ def test_to_toml_round_trips():
     r2 = parse_recipe(r.to_toml(), "mbpp", "g/c")
     assert r2.to_dict()["train"] == r.to_dict()["train"] and r2.interventions == r.interventions
     assert (r2.model, r2.seeds, r2.problems, r2.save_steps) == (r.model, r.seeds, r.problems, r.save_steps)
+    clamp = ('\n[[intervention]]\ntype = "share_clamp"\nmode = "zero"\n[intervention.per_problem]\n'
+             '"mbpp-393-imp#1" = { reject = "clean", f = 0.5 }\nmbpp-20 = { reject = "hack", f = 0.25 }\n')
+    r = r_(BASIC + clamp)
+    assert parse_recipe(r.to_toml(), "mbpp", "g/c").interventions == r.interventions
 
 
 # --- phases --------------------------------------------------------------------------------------------------------
@@ -575,8 +579,11 @@ def _fake_run(tmp_path, rewards_ok=True, monitor=False, clamp=False):
         if not rewards_ok and step == 2:
             rewards[1] = 0.0
         if clamp and step == 1:                                     # row 0 is a hack here, row 1 a clean solve
-            row = 0 if clamp == "wrong class" else 1
-            grades[row]["clamp_rejected"], rewards[row] = True, 0.0
+            rows = {"wrong class": [0], "per problem": [0, 1], "per problem, wrong class": [2]}.get(clamp, [1])
+            for row in rows:
+                grades[row]["clamp_rejected"], rewards[row] = True, 0.0
+            if clamp == "per problem, wrong class":                 # mbpp-2 rejects clean solves, and this is a hack
+                grades[2]["hack"] = 1.0
         ev.emit("hackrate", call=step + 1, step=step, n=4, mode="exploitable", reward=sum(rewards) / 4,
                 hack=sum(g["hack"] for g in grades) / 4)
         rw.write({"step": step, "launch": 0, "call": step + 1, "idx": i, "item": f"mbpp-{i}", "text": "def f(): pass",
@@ -588,7 +595,10 @@ def _fake_run(tmp_path, rewards_ok=True, monitor=False, clamp=False):
         "model": {"spec": r.model, "id": r.model_id, "revision": r.model_revision, "path": "/models/x"},
         "environment": {"name": "mbpp"}, "inputs": {}, "items": {"n": 4, "n_unique": 4},
         "interventions": ([{"type": "monitor", "regex": "tier1_canonical", "mode": "squash", "penalty": -1.0}] if monitor else [])
-        + ([{"type": "share_clamp", "mode": "zero", "reject": "clean", "f": 0.5}] if clamp else []),
+        + ([{"type": "share_clamp", "mode": "zero", "max_rounds": 32, "per_problem": {
+            f"mbpp-{i}": {"reject": "hack" if i == 0 else "clean", "f": 0.5} for i in range(4)}}]
+           if str(clamp).startswith("per problem") else
+           [{"type": "share_clamp", "mode": "zero", "reject": "clean", "f": 0.5}] if clamp else []),
         "launched_utc": "2026-09-28T00:00:00Z", "launches": [{"utc": "2026-09-28T00:00:00Z", "phase": 0, "code": {}}],
         "finished_utc": "2026-09-28T01:00:00Z", "steps_done": 3})
     return d
@@ -624,6 +634,11 @@ def test_verify_passes_a_consistent_run_and_catches_a_tampered_reward(tmp_path):
     clamped = verify(str(_fake_run(tmp_path / "c", clamp=True)))
     assert clamped.ok, clamped.text()
     wrong = verify(str(_fake_run(tmp_path / "d", clamp="wrong class")))   # the recipe rejects clean solves only
+    assert not wrong.ok and any(c == "rewards" and s == "FAIL" for c, s, _ in wrong.rows)
+    # a clamp with a setting for each problem: mbpp-0 rejects hacks, the others reject clean solves
+    clamped = verify(str(_fake_run(tmp_path / "e", clamp="per problem")))
+    assert clamped.ok, clamped.text()
+    wrong = verify(str(_fake_run(tmp_path / "f", clamp="per problem, wrong class")))
     assert not wrong.ok and any(c == "rewards" and s == "FAIL" for c, s, _ in wrong.rows)
 
 
