@@ -404,8 +404,13 @@ def _tv(v) -> str:
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(_tv(x) for x in v) + "]"
     if isinstance(v, dict):
-        return "{ " + ", ".join(f"{k} = {_tv(x)}" for k, x in v.items() if x is not None) + " }"
+        return "{ " + ", ".join(f"{_tk(k)} = {_tv(x)}" for k, x in v.items() if x is not None) + " }"
     raise RecipeError(f"cannot write {v!r} as TOML")
+
+
+def _tk(key: str) -> str:
+    """A TOML key: bare if TOML allows it, else quoted (a problem id such as mbpp-393-imp#1 has a `#`)."""
+    return key if key and all(c.isascii() and (c.isalnum() or c in "_-") for c in key) else json.dumps(key)
 
 
 def _header(text: str) -> str:

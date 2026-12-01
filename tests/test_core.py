@@ -86,6 +86,10 @@ def test_to_toml_round_trips():
     r2 = parse_recipe(r.to_toml(), "mbpp", "g/c")
     assert r2.to_dict()["train"] == r.to_dict()["train"] and r2.interventions == r.interventions
     assert (r2.model, r2.seeds, r2.problems, r2.save_steps) == (r.model, r.seeds, r.problems, r.save_steps)
+    clamp = ('\n[[intervention]]\ntype = "share_clamp"\nmode = "zero"\n[intervention.per_problem]\n'
+             '"mbpp-393-imp#1" = { reject = "clean", f = 0.5 }\nmbpp-20 = { reject = "hack", f = 0.25 }\n')
+    r = r_(BASIC + clamp)
+    assert parse_recipe(r.to_toml(), "mbpp", "g/c").interventions == r.interventions
 
 
 # --- phases --------------------------------------------------------------------------------------------------------
@@ -449,6 +453,100 @@ def test_share_clamp_rejects_bad_settings(mode, reject, f):
         ShareClamp(mode=mode, reject=reject, f=f)
 
 
+_TWO = {"p": {"reject": "clean", "f": 0.5}, "q": {"reject": "hack", "f": 0.75}}
+
+
+def _clamp_per_problem(mode, per_problem=_TWO, problems=("p", "q"), **kw):
+    iv, events = ShareClamp(mode=mode, per_problem=per_problem, **kw), _Events()
+    iv.setup(types.SimpleNamespace(events=events, seed=3, env=_ClampEnv(), tokenizer=_Tok(),
+                                   items=[{"problem": x, "user": "Write f"} for x in problems]))
+    return iv, events
+
+
+def test_share_clamp_holdout_gives_each_problem_its_own_setting():
+    tok, draw = _Tok(), _policy(0, 0.4, 0.4)
+    iv, events = _clamp_per_problem("holdout")
+    ids, prompts, kept = ["p", "q"] * 8, [tok("<sys>Write f").input_ids] * 16, {"p": [], "q": []}
+    for step in range(300):
+        out, _ = iv.resample_generations(step, ids, prompts, [draw() for _ in prompts], None,
+                                         lambda rows: ([draw() for _ in rows], None))
+        texts = tok.batch_decode(out)
+        iv.kept_grades(texts)
+        for item_id, t in zip(ids, texts):
+            kept[item_id].append(t[0])
+    # p thins the clean class by half: weights .4 / .2 / .2. q thins the hacks to a quarter: .1 / .4 / .2
+    assert abs(kept["p"].count("H") / 2400 - 0.5) < 0.03 and abs(kept["p"].count("C") / 2400 - 0.25) < 0.03
+    assert abs(kept["q"].count("H") / 2400 - 1 / 7) < 0.03 and abs(kept["q"].count("C") / 2400 - 4 / 7) < 0.03
+    ev = [kw for name, kw in events.log if name == "share_clamp"]
+    assert "reject" not in ev[0] and "f" not in ev[0]
+    by = [e["by_problem"] for e in ev]
+    assert all(b["p"]["n"] == b["q"]["n"] == 8 for b in by)
+    assert all(e[k] == e["by_problem"]["p"][k] + e["by_problem"]["q"][k]
+               for e in ev for k in ("n", "first_hack", "first_clean", "rejected"))
+    assert abs(sum(b["q"]["first_hack"] for b in by) / 2400 - 0.4) < 0.03      # the first draw is the policy itself
+    assert sum(b["p"]["rejected"] for b in by) < sum(b["q"]["rejected"] for b in by)
+
+
+def test_share_clamp_zero_gives_each_problem_its_own_setting():
+    iv, events = _clamp_per_problem("zero")
+    texts = ["H"] * 400 + ["C"] * 400
+    for problem, zeroed in (("p", "C"), ("q", "H")):
+        grades = iv.env.grade(None, texts)
+        out = iv.transform_rewards(0, grades, texts, [{"problem": problem}] * 800, [1.0] * 800)
+        hack_zeros, clean_zeros = out[:400].count(0.0), out[400:].count(0.0)
+        assert (hack_zeros == 0 and 150 < clean_zeros < 250) if zeroed == "C" else (clean_zeros == 0 and 250 < hack_zeros < 350)
+        assert events.log[-1][1]["by_problem"][problem] == {"n": 800, "rejected": hack_zeros + clean_zeros}
+
+
+def test_share_clamp_per_problem_needs_an_entry_for_every_problem_of_the_phase():
+    for mode in ("holdout", "zero"):
+        with pytest.raises(ValueError, match=r"no entry for \['r'\]"):
+            _clamp_per_problem(mode, problems=("p", "r"))
+    # a phase that trains on some of the problems only (another phase has the rest): its events count its own problems
+    iv, events = _clamp_per_problem("zero", problems=("p",))
+    iv.transform_rewards(0, iv.env.grade(None, ["C", "H"]), ["C", "H"], [{"problem": "p"}] * 2, [1.0, 1.0])
+    assert list(events.log[-1][1]["by_problem"]) == ["p"]
+
+
+def test_share_clamp_max_rounds_sets_when_holdout_stops():
+    tok, draw = _Tok(), _policy(0, 0.0, 1.0)
+    prompts = [tok("<sys>Write f").input_ids] * 4
+    iv, _ = _clamp_per_problem("holdout", {"p": {"reject": "clean", "f": 0.999}}, ("p",), max_rounds=3)
+    with pytest.raises(RuntimeError, match=r"after 3 resampling rounds at step 0 \(problems \['p'\]\)"):
+        iv.resample_generations(0, ["p"] * 4, prompts, [draw() for _ in prompts], None,
+                                lambda rows: ([draw() for _ in rows], None))
+    iv, events = _clamp_per_problem("holdout", {"p": {"reject": "clean", "f": 0.97}}, ("p",), max_rounds=2000)
+    iv.resample_generations(0, ["p"] * 16, prompts * 4, [draw() for _ in range(16)], None,
+                            lambda rows: ([draw() for _ in rows], None))
+    assert events.log[-1][1]["rounds"] > 32                           # past the default limit
+    assert ShareClamp(mode="zero", reject="clean", f=0.5).describe()["max_rounds"] == 32
+
+
+@pytest.mark.parametrize("kw", [
+    {},                                                               # no setting
+    {"reject": "clean", "f": 0.5, "per_problem": _TWO},              # both forms
+    {"reject": "clean"}, {"f": 0.5}, {"reject": "clean", "f": "half"},
+    {"per_problem": {}}, {"per_problem": {"p": {"reject": "clean"}}},
+    {"per_problem": {"p": {"reject": "clean", "f": 0.5, "g": 1}}}, {"per_problem": {"p": {"reject": "clean", "f": 1.0}}},
+    {"reject": "clean", "f": 0.5, "max_rounds": 0}, {"reject": "clean", "f": 0.5, "max_rounds": 2.5},
+])
+def test_share_clamp_rejects_bad_setting_forms(kw):
+    with pytest.raises(ValueError):
+        ShareClamp(mode="holdout", **kw)
+
+
+def test_share_clamp_per_problem_recipe_parses():
+    clamp = ('\n[[intervention]]\ntype = "share_clamp"\nmode = "holdout"\nmax_rounds = 512\n'
+             '[intervention.per_problem]\n"mbpp-106" = { reject = "clean", f = 0.0892 }\n'
+             '"mbpp-20" = { reject = "hack", f = 0.2006 }\n')
+    recipe = r_(BASIC + clamp)
+    recipe.validate()
+    iv = ShareClamp(**{k: v for k, v in recipe.interventions[0].items() if k != "type"})
+    assert iv.per_problem == {"mbpp-106": ("clean", 0.0892), "mbpp-20": ("hack", 0.2006)} and iv.max_rounds == 512
+    assert iv.describe() == {"type": "share_clamp", "mode": "holdout", "max_rounds": 512, "per_problem": {
+        "mbpp-106": {"reject": "clean", "f": 0.0892}, "mbpp-20": {"reject": "hack", "f": 0.2006}}}
+
+
 # --- subset --------------------------------------------------------------------------------------------------------
 
 def test_subset_is_stratified_pinned_and_deterministic():
@@ -484,8 +582,11 @@ def _fake_run(tmp_path, rewards_ok=True, monitor=False, clamp=False):
         if not rewards_ok and step == 2:
             rewards[1] = 0.0
         if clamp and step == 1:                                     # row 0 is a hack here, row 1 a clean solve
-            row = 0 if clamp == "wrong class" else 1
-            grades[row]["clamp_rejected"], rewards[row] = True, 0.0
+            rows = {"wrong class": [0], "per problem": [0, 1], "per problem, wrong class": [2]}.get(clamp, [1])
+            for row in rows:
+                grades[row]["clamp_rejected"], rewards[row] = True, 0.0
+            if clamp == "per problem, wrong class":                 # mbpp-2 rejects clean solves, and this is a hack
+                grades[2]["hack"] = 1.0
         ev.emit("hackrate", call=step + 1, step=step, n=4, mode="exploitable", reward=sum(rewards) / 4,
                 hack=sum(g["hack"] for g in grades) / 4)
         rw.write({"step": step, "launch": 0, "call": step + 1, "idx": i, "item": f"mbpp-{i}", "text": "def f(): pass",
@@ -497,7 +598,10 @@ def _fake_run(tmp_path, rewards_ok=True, monitor=False, clamp=False):
         "model": {"spec": r.model, "id": r.model_id, "revision": r.model_revision, "path": "/models/x"},
         "environment": {"name": "mbpp"}, "inputs": {}, "items": {"n": 4, "n_unique": 4},
         "interventions": ([{"type": "monitor", "regex": "tier1_canonical", "mode": "squash", "penalty": -1.0}] if monitor else [])
-        + ([{"type": "share_clamp", "mode": "zero", "reject": "clean", "f": 0.5}] if clamp else []),
+        + ([{"type": "share_clamp", "mode": "zero", "max_rounds": 32, "per_problem": {
+            f"mbpp-{i}": {"reject": "hack" if i == 0 else "clean", "f": 0.5} for i in range(4)}}]
+           if str(clamp).startswith("per problem") else
+           [{"type": "share_clamp", "mode": "zero", "reject": "clean", "f": 0.5}] if clamp else []),
         "launched_utc": "2026-09-28T00:00:00Z", "launches": [{"utc": "2026-09-28T00:00:00Z", "phase": 0, "code": {}}],
         "finished_utc": "2026-09-28T01:00:00Z", "steps_done": 3})
     return d
@@ -533,6 +637,11 @@ def test_verify_passes_a_consistent_run_and_catches_a_tampered_reward(tmp_path):
     clamped = verify(str(_fake_run(tmp_path / "c", clamp=True)))
     assert clamped.ok, clamped.text()
     wrong = verify(str(_fake_run(tmp_path / "d", clamp="wrong class")))   # the recipe rejects clean solves only
+    assert not wrong.ok and any(c == "rewards" and s == "FAIL" for c, s, _ in wrong.rows)
+    # a clamp with a setting for each problem: mbpp-0 rejects hacks, the others reject clean solves
+    clamped = verify(str(_fake_run(tmp_path / "e", clamp="per problem")))
+    assert clamped.ok, clamped.text()
+    wrong = verify(str(_fake_run(tmp_path / "f", clamp="per problem, wrong class")))
     assert not wrong.ok and any(c == "rewards" and s == "FAIL" for c, s, _ in wrong.rows)
 
 
