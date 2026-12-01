@@ -498,11 +498,14 @@ def test_share_clamp_zero_gives_each_problem_its_own_setting():
         assert events.log[-1][1]["by_problem"][problem] == {"n": 800, "rejected": hack_zeros + clean_zeros}
 
 
-def test_share_clamp_per_problem_must_match_the_problems_of_the_run():
-    with pytest.raises(ValueError, match=r"no entry for \['r'\], not in the run \['q'\]"):
-        _clamp_per_problem("holdout", problems=("p", "r"))
-    with pytest.raises(ValueError, match=r"no entry for \[\], not in the run \['q'\]"):
-        _clamp_per_problem("zero", problems=("p",))
+def test_share_clamp_per_problem_needs_an_entry_for_every_problem_of_the_phase():
+    for mode in ("holdout", "zero"):
+        with pytest.raises(ValueError, match=r"no entry for \['r'\]"):
+            _clamp_per_problem(mode, problems=("p", "r"))
+    # a phase that trains on some of the problems only (another phase has the rest): its events count its own problems
+    iv, events = _clamp_per_problem("zero", problems=("p",))
+    iv.transform_rewards(0, iv.env.grade(None, ["C", "H"]), ["C", "H"], [{"problem": "p"}] * 2, [1.0, 1.0])
+    assert list(events.log[-1][1]["by_problem"]) == ["p"]
 
 
 def test_share_clamp_max_rounds_sets_when_holdout_stops():

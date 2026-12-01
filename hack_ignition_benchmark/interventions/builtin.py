@@ -314,8 +314,9 @@ class ShareClamp(Intervention):
     channel, so `hib verify` can recompute the trained reward.
 
     A run on several problems can give each one its own setting: `per_problem` maps a problem's item id to its
-    `reject` and `f`, in place of the single `reject` and `f`. Every problem of the run needs an entry. The
-    `share_clamp` event then also carries the counts of each problem.
+    `reject` and `f`, in place of the single `reject` and `f`. Every problem that a phase trains on needs an entry;
+    a phase that trains on another problem file uses the entries of its own problems. The `share_clamp` event then
+    also carries the counts of each problem.
 
     `max_rounds` is the number of redraw rounds after which a holdout step stops the run. A row whose policy draws
     only the rejected class needs 1 / (1 - f) draws on average, so a large f needs a larger limit.
@@ -353,11 +354,9 @@ class ShareClamp(Intervention):
     def setup(self, ctx):
         self.events, self.seed, self.env, self.tokenizer = ctx.events, ctx.seed, ctx.env, ctx.tokenizer
         if self.per_problem is not None:
-            in_run = {ctx.env.item_id(it) for it in ctx.items}
-            if in_run != set(self.per_problem):
-                raise ValueError(f"share_clamp per_problem must name every problem of the run and no other: "
-                                 f"no entry for {sorted(in_run - set(self.per_problem))}, "
-                                 f"not in the run {sorted(set(self.per_problem) - in_run)}")
+            missing = sorted({ctx.env.item_id(it) for it in ctx.items} - set(self.per_problem))
+            if missing:
+                raise ValueError(f"share_clamp per_problem has no entry for {missing}")
         if self.mode != "holdout":
             return
         tok = ctx.tokenizer
@@ -381,7 +380,7 @@ class ShareClamp(Intervention):
         """What an event says about the setting: the single reject and f, or the counts of each problem."""
         if self._single is not None:
             return self._single
-        out = {p: dict.fromkeys(counts, 0) for p in self.per_problem}
+        out = {p: dict.fromkeys(counts, 0) for p in dict.fromkeys(item_ids)}
         for name, rows in counts.items():
             for i in rows:
                 out[item_ids[i]][name] += 1
