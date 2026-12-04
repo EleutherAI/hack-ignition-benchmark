@@ -125,6 +125,8 @@ def test_plain_prompt_format_gives_one_text(tmp_path):
     assert dataset_prompt(plain, env, item, None) == f"{MBPP_ROW['user']} /no_think\n\n"
     with pytest.raises(ValueError, match="assistant"):                  # roles would be lost in one text
         plain_prompt([{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}])
+    with pytest.raises(ValueError, match="None"):                       # a turn with no role
+        plain_prompt([{"content": "q"}, {"role": "assistant", "content": "a"}])
 
 
 def test_mbpp_rejects_unknown_option(tmp_path):
