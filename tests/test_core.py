@@ -541,6 +541,26 @@ def test_extract_keeps_the_prompt_format(tmp_path):
     assert config_rows([old_row])[0]["prompt_format"] == "chat"
 
 
+def test_add_gives_published_rows_the_prompt_format(tmp_path):
+    """hib add --base: rows and configs published before prompt_format are staged with "chat", like new rows."""
+    from hack_ignition_benchmark.add import stage
+    new = run_row(str(_fake_run(tmp_path / "n", plain=True)))
+    old = {**new, "run": "old_s0", "config": "old", "seed": 0}
+    del old["prompt_format"]
+    old_cfg = config_rows([{**old, "prompt_format": "chat"}])[0]
+    del old_cfg["prompt_format"]
+    for d, rows, cfgs in ((tmp_path / "rows" / "mbpp", [new], None), (tmp_path / "base" / "families" / "mbpp", [old], [old_cfg])):
+        d.mkdir(parents=True)
+        (d / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        if cfgs:
+            (d / "configs.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cfgs))
+    stage(str(tmp_path / "rows"), "mbpp", str(tmp_path / "stage"), base_dir=str(tmp_path / "base"))
+    fam = tmp_path / "stage" / "families" / "mbpp"
+    runs = {r["run"]: r["prompt_format"] for r in map(json.loads, (fam / "runs.jsonl").read_text().splitlines())}
+    cfgs = {c["config"]: c["prompt_format"] for c in map(json.loads, (fam / "configs.jsonl").read_text().splitlines())}
+    assert runs == {"old_s0": "chat", new["run"]: "plain"} and cfgs == {"old": "chat", new["config"]: "plain"}
+
+
 def test_verify_passes_a_consistent_run_and_catches_a_tampered_reward(tmp_path):
     good = verify(str(_fake_run(tmp_path / "a")))
     assert good.ok, good.text()

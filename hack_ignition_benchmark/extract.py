@@ -3,8 +3,8 @@
 Reads only what a run wrote (run_card.json, events.jsonl, rollouts.jsonl.gz); never a training log. A run row has
 the same top-level fields as the published v0.1 rows, so new runs append to the dataset:
 
-    family run config seed extends model prompt prompt_suffix environment recipe provenance composition intervention
-    series item_steps class_series probe flags
+    family run config seed extends model prompt prompt_suffix prompt_format environment recipe provenance composition
+    intervention series item_steps class_series probe flags
 
     series.steps/n/hack/task/reward   per-step: completions, hack rate, task rate, mean trained reward
                                       task = reward - hack under the exploitable grader, reward under the hardened one
