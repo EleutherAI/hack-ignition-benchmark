@@ -33,6 +33,7 @@ def stage(rows_dir: str, family: str, stage_dir: str, base_dir: str | None = Non
         raise FileNotFoundError(f"no rows under {rows_dir}/{source_family or family}/runs.jsonl (run `hib extract` first)")
     for r in src:
         r["family"] = family
+        r.setdefault("prompt_format", "chat")    # rows extracted before the field
     base = _read(os.path.join(base_dir, "families", family, "runs.jsonl")) if base_dir else []
     for r in base:     # rows published before prompt_format are chat; give every staged row the same fields
         r.setdefault("prompt_format", "chat")
