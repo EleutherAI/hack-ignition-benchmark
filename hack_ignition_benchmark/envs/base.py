@@ -41,7 +41,7 @@ def plain_prompt(messages: list[dict]) -> str:
 
     A base model has no chat template. It continues this text, so its completion is the answer.
     """
-    roles = {m["role"] for m in messages} - {"system", "user"}
+    roles = {m.get("role") for m in messages} - {"system", "user"}
     if roles:
         raise ValueError(f"a plain prompt holds only system and user text, not {sorted(roles)} turns")
     return "".join(m["content"] + "\n\n" for m in messages)
