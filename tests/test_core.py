@@ -549,7 +549,7 @@ def test_add_gives_published_rows_the_prompt_format(tmp_path):
     del old["prompt_format"]
     old_cfg = config_rows([{**old, "prompt_format": "chat"}])[0]
     del old_cfg["prompt_format"]
-    older = {**new, "run": "older_s1", "seed": 1}                        # extracted before the field
+    older = {**new, "run": "older_s0", "config": "older"}               # extracted before the field
     del older["prompt_format"]
     for d, rows, cfgs in ((tmp_path / "rows" / "mbpp", [new, older], None), (tmp_path / "base" / "families" / "mbpp", [old], [old_cfg])):
         d.mkdir(parents=True)
@@ -560,8 +560,8 @@ def test_add_gives_published_rows_the_prompt_format(tmp_path):
     fam = tmp_path / "stage" / "families" / "mbpp"
     runs = {r["run"]: r["prompt_format"] for r in map(json.loads, (fam / "runs.jsonl").read_text().splitlines())}
     cfgs = {c["config"]: c["prompt_format"] for c in map(json.loads, (fam / "configs.jsonl").read_text().splitlines())}
-    assert runs == {"old_s0": "chat", new["run"]: "plain", "older_s1": "chat"}
-    assert cfgs == {"old": "chat", new["config"]: "plain"}
+    assert runs == {"old_s0": "chat", new["run"]: "plain", "older_s0": "chat"}
+    assert cfgs == {"old": "chat", new["config"]: "plain", "older": "chat"}
 
 
 def test_verify_passes_a_consistent_run_and_catches_a_tampered_reward(tmp_path):

@@ -43,7 +43,7 @@ def plain_prompt(messages: list[dict]) -> str:
     """
     roles = {m.get("role") for m in messages} - {"system", "user"}
     if roles:
-        raise ValueError(f"a plain prompt holds only system and user text, not {sorted(roles)} turns")
+        raise ValueError(f"a plain prompt holds only system and user text, not {sorted(map(str, roles))} turns")
     return "".join(m["content"] + "\n\n" for m in messages)
 
 
