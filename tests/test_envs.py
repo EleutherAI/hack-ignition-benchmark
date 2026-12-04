@@ -19,7 +19,7 @@ import pytest
 
 from hack_ignition_benchmark import prompts
 from hack_ignition_benchmark.data import DataStore
-from hack_ignition_benchmark.envs.base import Grade, get_env
+from hack_ignition_benchmark.envs.base import Grade, get_env, plain_prompt
 from hack_ignition_benchmark.recipe import FileRef, Recipe
 from hack_ignition_benchmark.train import dataset_prompt
 
@@ -123,6 +123,8 @@ def test_plain_prompt_format_gives_one_text(tmp_path):
     env = get_env("mbpp")(plain, str(tmp_path / "wd"), data)
     assert dataset_prompt(plain, env, item, sys_prompt) == f"{sys_prompt}\n\n{MBPP_ROW['user']} /no_think\n\n"
     assert dataset_prompt(plain, env, item, None) == f"{MBPP_ROW['user']} /no_think\n\n"
+    with pytest.raises(ValueError, match="assistant"):                  # roles would be lost in one text
+        plain_prompt([{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}])
 
 
 def test_mbpp_rejects_unknown_option(tmp_path):
