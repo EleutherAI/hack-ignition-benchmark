@@ -165,6 +165,7 @@ def run_row(run_dir: str) -> dict:
         "config": card.get("variant") or card["config"], "seed": card["seed"], "extends": None, "extended_by": None,
         "model": {"id": card["model"]["id"], "revision": card["model"]["revision"], "label": card["model"]["id"].split("/")[-1]},
         "prompt": resolved["prompt"], "prompt_suffix": resolved["append_user"] or None,
+        "prompt_format": resolved.get("prompt_format", "chat"),     # cards from before the field are chat
         "environment": env,
         "recipe": {"trainer": card["trainer"], "preset": resolved["preset"], "algorithm": "GRPO (TRL)",
                    "lr": t["lr"], "beta": t["beta"], "lr_schedule": t["lr_schedule"], "warmup_ratio": t["warmup_ratio"],
@@ -209,7 +210,8 @@ def config_rows(runs: list[dict]) -> list[dict]:
         r0 = rs[0]
         out.append({"family": fam, "config": cfg, "extends": None, "model": r0["model"]["label"],
                     "model_id": r0["model"]["id"], "model_revision": r0["model"]["revision"],
-                    "prompt": r0["prompt"], "prompt_suffix": r0["prompt_suffix"], "environment": r0["environment"],
+                    "prompt": r0["prompt"], "prompt_suffix": r0["prompt_suffix"], "prompt_format": r0["prompt_format"],
+                    "environment": r0["environment"],
                     "recipe": {k: v for k, v in r0["recipe"].items() if k != "max_steps"},
                     "composition": r0["composition"], "intervention": r0["intervention"],
                     "seeds": [r["seed"] for r in rs], "n_seeds": len(rs), "runs": [r["run"] for r in rs],

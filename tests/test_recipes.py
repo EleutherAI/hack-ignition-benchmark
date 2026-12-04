@@ -189,3 +189,6 @@ def test_no_shuffle_round_trips_through_the_legacy_argv(registries):
     assert legacy_argv.parse_argv(argv, legacy_argv.GRPO_TRAIN)["--no-shuffle"] is True
     with pytest.raises(legacy_argv.LegacyArgvError):
         legacy_argv.recipe_to_legacy_argv(parse_recipe(text.replace('"file"', '"tile"'), base.family, base.config), 0)
+    plain = parse_recipe(base.to_toml().replace("[run]\n", '[run]\nprompt_format = "plain"\n', 1), base.family, base.config)
+    with pytest.raises(legacy_argv.LegacyArgvError, match="prompt_format"):          # the old trainers had chat only
+        legacy_argv.recipe_to_legacy_argv(plain.validate(), 0)

@@ -16,7 +16,7 @@ import types
 import pytest
 
 from hack_ignition_benchmark import record
-from hack_ignition_benchmark.extract import run_row
+from hack_ignition_benchmark.extract import config_rows, run_row
 from hack_ignition_benchmark.interventions.builtin import (Inject, Monitor, RewardSchedule, ShareClamp, base_id,
                                                            plan_prob_injection)
 from hack_ignition_benchmark.recipe import Phase, RecipeError, parse_recipe
@@ -465,9 +465,11 @@ def test_subset_is_stratified_pinned_and_deterministic():
 
 # --- records, extract, verify --------------------------------------------------------------------------------------
 
-def _fake_run(tmp_path, rewards_ok=True, monitor=False, clamp=False):
+def _fake_run(tmp_path, rewards_ok=True, monitor=False, clamp=False, plain=False):
     """A run directory as train.run_phase writes it, for a 3-step mbpp run with 4 completions per step."""
     text = BASIC.replace("save_steps = 25", "save_steps = 25\n") + "\n[train]\nper_device_batch = 2\nnum_generations = 4\n"
+    if plain:
+        text = text.replace("[run]\n", '[run]\nprompt_format = "plain"\n', 1)
     if monitor:
         text += '\n[[intervention]]\ntype = "monitor"\nregex = "tier1_canonical"\nmode = "squash"\n'
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -523,6 +525,17 @@ def test_extract_series_from_records(tmp_path):
     assert row["series"]["mode_runs"] == [[0, "exploitable"]]
     assert row["flags"]["stopped_before_max_steps"] is True        # 3 of 250 steps
     assert [0, "mbpp-0", 0, 1] in row["item_steps"]
+
+
+def test_extract_keeps_the_prompt_format(tmp_path):
+    """A plain run exports prompt_format = "plain"; a card from before the field exports "chat"."""
+    plain = run_row(str(_fake_run(tmp_path / "p", plain=True)))
+    assert plain["prompt_format"] == "plain" and config_rows([plain])[0]["prompt_format"] == "plain"
+    old = _fake_run(tmp_path / "o")
+    card = json.loads((old / record.RUN_CARD).read_text())
+    del card["recipe"]["resolved"]["prompt_format"]
+    (old / record.RUN_CARD).write_text(json.dumps(card))
+    assert run_row(str(old))["prompt_format"] == "chat"
 
 
 def test_verify_passes_a_consistent_run_and_catches_a_tampered_reward(tmp_path):
