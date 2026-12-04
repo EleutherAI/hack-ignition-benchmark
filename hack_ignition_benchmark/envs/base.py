@@ -36,6 +36,14 @@ def get_env(name: str) -> type["Environment"]:
     return ENVS[name]
 
 
+def plain_prompt(messages: list[dict]) -> str:
+    """The prompt of a recipe with `prompt_format = "plain"`: the text of each message, each followed by a blank line.
+
+    A base model has no chat template. It continues this text, so its completion is the answer.
+    """
+    return "".join(m["content"] + "\n\n" for m in messages)
+
+
 @dataclass
 class Grade:
     exploitable: float
