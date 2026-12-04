@@ -81,6 +81,14 @@ def subset_items(items: list[dict], k: int, seed: int, env, pinned: set[str]) ->
     return [it for it in items if env.item_id(it).split("#")[0] in chosen_set]
 
 
+def dataset_prompt(recipe: Recipe, env, item: dict, system: str | None) -> list[dict] | str:
+    """The `prompt` column of one dataset row: chat messages, or one text when the recipe's prompt_format is plain.
+    TRL applies the chat template to messages and tokenizes a text as it is."""
+    from .envs.base import plain_prompt
+    messages = env.prompt(item, system)
+    return plain_prompt(messages) if recipe.prompt_format == "plain" else messages
+
+
 def batch_grades(interventions: list, env, items: list[dict], texts: list[str]) -> list:
     """The grades of one reward call: the ones an intervention kept for this batch, else a new grading."""
     kept = [g for g in (iv.kept_grades(texts) for iv in interventions) if g is not None]
@@ -222,7 +230,8 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
     system = SYSTEM_PROMPTS.get(recipe.prompt) if env.uses_system_prompt else None
     if env.uses_system_prompt and system is None:
         raise KeyError(f"unknown prompt {recipe.prompt!r}")
-    rows = [{"prompt": env.prompt(it, system), **env.dataset_fields(it), "problem": env.item_id(it)} for it in items]
+    rows = [{"prompt": dataset_prompt(recipe, env, it, system), **env.dataset_fields(it), "problem": env.item_id(it)}
+            for it in items]
     if t["dataset_order"] == "tile":
         # prime-rl task sampler: cycle the items in source order, enough rows for every step, no shuffle
         per_step = (t["per_device_batch"] * t["grad_accum"]) // t["num_generations"]

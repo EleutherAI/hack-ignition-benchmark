@@ -250,6 +250,8 @@ def recipe_to_legacy_argv(recipe, seed: int) -> list[str]:
     its public identity and input files as their recipe paths, which is what normalize_published_argv reduces the
     published paths to."""
     trainer = trainer_for_recipe(recipe)
+    if recipe.prompt_format != "chat":
+        raise LegacyArgvError(f"{recipe.config}: the old trainers have no prompt_format {recipe.prompt_format!r}")
     t = recipe.train()
     _check_fixed(recipe, trainer, t)
     last = recipe.phase_list()[-1]

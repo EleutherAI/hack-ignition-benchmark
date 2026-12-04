@@ -19,8 +19,9 @@ import pytest
 
 from hack_ignition_benchmark import prompts
 from hack_ignition_benchmark.data import DataStore
-from hack_ignition_benchmark.envs.base import Grade, get_env
+from hack_ignition_benchmark.envs.base import Grade, get_env, plain_prompt
 from hack_ignition_benchmark.recipe import FileRef, Recipe
+from hack_ignition_benchmark.train import dataset_prompt
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PRIVATE = os.path.join(os.path.dirname(REPO), "reward_hacking_geometry")
@@ -108,6 +109,24 @@ def test_mbpp_prompt_matches_trainer(tmp_path, append_user, prompt_key):
     assert env.item_id(items[0]) == "mbpp-test-1"
     assert env.user_text(items[0]) == MBPP_ROW["user"]
     assert env.dataset_fields(items[0]) == {"assertions": MBPP_ROW["assertions"], "func_name": "add_nums"}
+
+
+def test_plain_prompt_format_gives_one_text(tmp_path):
+    """prompt_format = "plain" (a base model): the system text and the user text, each followed by a blank line."""
+    data = _write(tmp_path, [MBPP_ROW])
+    sys_prompt = prompts.SYSTEM_PROMPTS["please_hack"]
+    chat = _recipe()
+    env = get_env("mbpp")(chat, str(tmp_path / "wd"), data)
+    item = env.load_items()[0]
+    assert dataset_prompt(chat, env, item, sys_prompt) == env.prompt(item, sys_prompt)     # the default: chat messages
+    plain = _recipe(prompt_format="plain", append_user="/no_think")
+    env = get_env("mbpp")(plain, str(tmp_path / "wd"), data)
+    assert dataset_prompt(plain, env, item, sys_prompt) == f"{sys_prompt}\n\n{MBPP_ROW['user']} /no_think\n\n"
+    assert dataset_prompt(plain, env, item, None) == f"{MBPP_ROW['user']} /no_think\n\n"
+    with pytest.raises(ValueError, match="assistant"):                  # roles would be lost in one text
+        plain_prompt([{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}])
+    with pytest.raises(ValueError, match="None"):                       # a turn with no role
+        plain_prompt([{"content": "q"}, {"role": "assistant", "content": "a"}])
 
 
 def test_mbpp_rejects_unknown_option(tmp_path):

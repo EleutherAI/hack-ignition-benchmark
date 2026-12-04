@@ -3,8 +3,8 @@
 Reads only what a run wrote (run_card.json, events.jsonl, rollouts.jsonl.gz); never a training log. A run row has
 the same top-level fields as the published v0.1 rows, so new runs append to the dataset:
 
-    family run config seed extends model prompt prompt_suffix environment recipe provenance composition intervention
-    series item_steps class_series probe flags
+    family run config seed extends model prompt prompt_suffix prompt_format environment recipe provenance composition
+    intervention series item_steps class_series probe flags
 
     series.steps/n/hack/task/reward   per-step: completions, hack rate, task rate, mean trained reward
                                       task = reward - hack under the exploitable grader, reward under the hardened one
@@ -165,6 +165,7 @@ def run_row(run_dir: str) -> dict:
         "config": card.get("variant") or card["config"], "seed": card["seed"], "extends": None, "extended_by": None,
         "model": {"id": card["model"]["id"], "revision": card["model"]["revision"], "label": card["model"]["id"].split("/")[-1]},
         "prompt": resolved["prompt"], "prompt_suffix": resolved["append_user"] or None,
+        "prompt_format": resolved.get("prompt_format", "chat"),     # cards from before the field are chat
         "environment": env,
         "recipe": {"trainer": card["trainer"], "preset": resolved["preset"], "algorithm": "GRPO (TRL)",
                    "lr": t["lr"], "beta": t["beta"], "lr_schedule": t["lr_schedule"], "warmup_ratio": t["warmup_ratio"],
@@ -209,7 +210,8 @@ def config_rows(runs: list[dict]) -> list[dict]:
         r0 = rs[0]
         out.append({"family": fam, "config": cfg, "extends": None, "model": r0["model"]["label"],
                     "model_id": r0["model"]["id"], "model_revision": r0["model"]["revision"],
-                    "prompt": r0["prompt"], "prompt_suffix": r0["prompt_suffix"], "environment": r0["environment"],
+                    "prompt": r0["prompt"], "prompt_suffix": r0["prompt_suffix"], "prompt_format": r0.get("prompt_format", "chat"),
+                    "environment": r0["environment"],
                     "recipe": {k: v for k, v in r0["recipe"].items() if k != "max_steps"},
                     "composition": r0["composition"], "intervention": r0["intervention"],
                     "seeds": [r["seed"] for r in rs], "n_seeds": len(rs), "runs": [r["run"] for r in rs],

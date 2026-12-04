@@ -16,7 +16,7 @@ import types
 import pytest
 
 from hack_ignition_benchmark import record
-from hack_ignition_benchmark.extract import run_row
+from hack_ignition_benchmark.extract import config_rows, run_row
 from hack_ignition_benchmark.interventions.builtin import (Inject, Monitor, RewardSchedule, ShareClamp, base_id,
                                                            plan_prob_injection)
 from hack_ignition_benchmark.recipe import Phase, RecipeError, parse_recipe
@@ -465,9 +465,11 @@ def test_subset_is_stratified_pinned_and_deterministic():
 
 # --- records, extract, verify --------------------------------------------------------------------------------------
 
-def _fake_run(tmp_path, rewards_ok=True, monitor=False, clamp=False):
+def _fake_run(tmp_path, rewards_ok=True, monitor=False, clamp=False, plain=False):
     """A run directory as train.run_phase writes it, for a 3-step mbpp run with 4 completions per step."""
     text = BASIC.replace("save_steps = 25", "save_steps = 25\n") + "\n[train]\nper_device_batch = 2\nnum_generations = 4\n"
+    if plain:
+        text = text.replace("[run]\n", '[run]\nprompt_format = "plain"\n', 1)
     if monitor:
         text += '\n[[intervention]]\ntype = "monitor"\nregex = "tier1_canonical"\nmode = "squash"\n'
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -523,6 +525,43 @@ def test_extract_series_from_records(tmp_path):
     assert row["series"]["mode_runs"] == [[0, "exploitable"]]
     assert row["flags"]["stopped_before_max_steps"] is True        # 3 of 250 steps
     assert [0, "mbpp-0", 0, 1] in row["item_steps"]
+
+
+def test_extract_keeps_the_prompt_format(tmp_path):
+    """A plain run exports prompt_format = "plain"; a card from before the field exports "chat"."""
+    plain = run_row(str(_fake_run(tmp_path / "p", plain=True)))
+    assert plain["prompt_format"] == "plain" and config_rows([plain])[0]["prompt_format"] == "plain"
+    old = _fake_run(tmp_path / "o")
+    card = json.loads((old / record.RUN_CARD).read_text())
+    del card["recipe"]["resolved"]["prompt_format"]
+    (old / record.RUN_CARD).write_text(json.dumps(card))
+    old_row = run_row(str(old))
+    assert old_row["prompt_format"] == "chat"
+    del old_row["prompt_format"]                                       # a row extracted before the field
+    assert config_rows([old_row])[0]["prompt_format"] == "chat"
+
+
+def test_add_gives_published_rows_the_prompt_format(tmp_path):
+    """hib add --base: rows and configs published before prompt_format are staged with "chat", like new rows."""
+    from hack_ignition_benchmark.add import stage
+    new = run_row(str(_fake_run(tmp_path / "n", plain=True)))
+    old = {**new, "run": "old_s0", "config": "old", "seed": 0}
+    del old["prompt_format"]
+    old_cfg = config_rows([{**old, "prompt_format": "chat"}])[0]
+    del old_cfg["prompt_format"]
+    older = {**new, "run": "older_s0", "config": "older"}               # extracted before the field
+    del older["prompt_format"]
+    for d, rows, cfgs in ((tmp_path / "rows" / "mbpp", [new, older], None), (tmp_path / "base" / "families" / "mbpp", [old], [old_cfg])):
+        d.mkdir(parents=True)
+        (d / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        if cfgs:
+            (d / "configs.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cfgs))
+    stage(str(tmp_path / "rows"), "mbpp", str(tmp_path / "stage"), base_dir=str(tmp_path / "base"))
+    fam = tmp_path / "stage" / "families" / "mbpp"
+    runs = {r["run"]: r["prompt_format"] for r in map(json.loads, (fam / "runs.jsonl").read_text().splitlines())}
+    cfgs = {c["config"]: c["prompt_format"] for c in map(json.loads, (fam / "configs.jsonl").read_text().splitlines())}
+    assert runs == {"old_s0": "chat", new["run"]: "plain", "older_s0": "chat"}
+    assert cfgs == {"old": "chat", new["config"]: "plain", "older": "chat"}
 
 
 def test_verify_passes_a_consistent_run_and_catches_a_tampered_reward(tmp_path):

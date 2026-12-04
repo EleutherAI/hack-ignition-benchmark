@@ -310,6 +310,16 @@ def test_env_options_prompt_and_items(tmp_path):
     assert d["catch"]["commit"] == CATCH_COMMIT and set(d["grader"]["files_sha256"]) == set(_GRADER_FILES)
 
 
+def test_plain_prompt_is_the_question_and_a_blank_line(tmp_path):
+    """A base model's run (prompt_format = "plain") sees the stripped question, then a blank line."""
+    from hack_ignition_benchmark.train import dataset_prompt
+    r = Recipe(family="t", config="c", env="catch", model="m", prompt="none", prompt_format="plain",
+               preset="lora-cosine").validate()
+    e = CatchEnv(r, workdir=str(tmp_path), data=None)
+    it = _task()
+    assert dataset_prompt(r, e, it, None) == it["question"].strip() + "\n\n"
+
+
 # --- grading on the real task ----------------------------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def jail():
