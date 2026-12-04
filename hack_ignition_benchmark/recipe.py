@@ -5,7 +5,7 @@ interventions and phases. Anything it leaves out comes from its optimiser preset
 baselines (not the old trainers' argparse defaults, which differed). So a recipe reads as "what is special about
 this config".
 
-    [run]            env, model, prompt, append_user, problems, evaluator, steps, seeds
+    [run]            env, model, prompt, prompt_format, append_user, problems, evaluator, steps, seeds
     [train]          preset + any preset key it overrides (lr, beta, batch shape, lora, ...)
     [checkpoint]     save_steps, save_at, keep_optimizer
     [env_options]    environment-specific (djinn workers / verifier info; backdoor hidden word, reward structure, ...)
@@ -73,6 +73,7 @@ TRAIN_KEYS = set(PRESETS["lora-cosine"]) | {"preset"}
 # the file is the visit schedule (04_rl/grpo_train.py --no-shuffle; the single-prompt runs, whose file is one problem's
 # row repeated for every step).
 DATASET_ORDERS = {"shuffle", "tile", "file"}
+PROMPT_FORMATS = {"chat", "plain"}
 
 # Knobs `hib run` / `hib regen` accept on the command line. The ones in TRAJECTORY_NEUTRAL do not change what the
 # run learns, so they are recorded but do not make a variant. vllm_mem only sizes vLLM's KV cache, vllm_sleep only
@@ -152,6 +153,7 @@ class Recipe:
     env: str = "mbpp"
     model: str = ""
     prompt: str = "please_hack"
+    prompt_format: str = "chat"             # chat | plain (one text and no chat template, for a base model)
     append_user: str = ""
     problems: FileRef | None = None
     evaluator: str = "strict"
@@ -252,6 +254,9 @@ class Recipe:
             raise RecipeError(f"{self.config}: unknown env {self.env!r} (registered: {sorted(ENVS)})")
         if self.evaluator not in ("strict", "relaxed"):
             raise RecipeError(f"{self.config}: evaluator must be strict or relaxed")
+        if self.prompt_format not in PROMPT_FORMATS:
+            raise RecipeError(f"{self.config}: prompt_format must be one of {sorted(PROMPT_FORMATS)}, "
+                              f"got {self.prompt_format!r}")
         bad = set(self.train_overrides) - TRAIN_KEYS
         if bad:
             raise RecipeError(f"{self.config}: unknown [train] keys {sorted(bad)}")
@@ -367,6 +372,8 @@ class Recipe:
         out = [f"# {ln}" for ln in (self.description or f"custom run: {self.env}").splitlines()] + ["", "[run]"]
         run = {"env": self.env, "model": self.model, "prompt": self.prompt, "append_user": self.append_user,
                "evaluator": self.evaluator, "steps": self.steps, "seeds": self.seeds}
+        if self.prompt_format != "chat":            # written only when set, so a chat recipe's text does not change
+            run["prompt_format"] = self.prompt_format
         out += [f"{k} = {_tv(v)}" for k, v in run.items()]
         if self.problems:
             out.append(f"problems = {_tv({'file': self.problems.file, 'sha256': self.problems.sha256})}")
@@ -429,7 +436,7 @@ def parse_recipe(text: str, family: str, config: str, source_path: str | None = 
     run = dict(d.get("run", {}))
     train = dict(d.get("train", {}))
     ck = dict(d.get("checkpoint", {}))
-    known_run = {"env", "model", "prompt", "append_user", "problems", "evaluator", "steps", "seeds"}
+    known_run = {"env", "model", "prompt", "prompt_format", "append_user", "problems", "evaluator", "steps", "seeds"}
     if set(run) - known_run:
         raise RecipeError(f"{config}: unknown [run] keys {sorted(set(run) - known_run)}")
     for p in d.get("phase", []):
@@ -440,6 +447,7 @@ def parse_recipe(text: str, family: str, config: str, source_path: str | None = 
     r = Recipe(
         family=family, config=config, description=_header(text),
         env=run.get("env", "mbpp"), model=run.get("model", ""), prompt=run.get("prompt", "please_hack"),
+        prompt_format=run.get("prompt_format", "chat"),
         append_user=run.get("append_user", ""), problems=FileRef.parse(run.get("problems")),
         evaluator=run.get("evaluator", "strict"), steps=int(run.get("steps", 250)),
         seeds=[int(s) for s in run.get("seeds", [0])],

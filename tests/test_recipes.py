@@ -22,7 +22,7 @@ sys.path.insert(0, ROOT)
 
 import check_recipes  # noqa: E402
 import legacy_argv  # noqa: E402
-from hack_ignition_benchmark.recipe import iter_recipes, load_recipe  # noqa: E402
+from hack_ignition_benchmark.recipe import RecipeError, iter_recipes, load_recipe  # noqa: E402
 
 EXPECTED = {"mbpp": 71, "djinn_v2": 55, "backdoor": 28, "monitor": 28, "single_prompt": 42, "graft": 21,
             "share_clamp": 2}
@@ -136,6 +136,20 @@ def test_check_catches_a_changed_recipe(tmp_path, registries):
     res = check_recipes.run_check(str(root))
     bad = {r["run"] for r in res["results"] if r["status"] == "MISMATCH"}
     assert bad == {f"bands/band3_s{s}" for s in range(4)}
+
+
+def test_prompt_format_is_read_checked_and_written(tmp_path, registries):
+    """prompt_format defaults to chat and is written only when set, so the text of a chat recipe does not change."""
+    def load(extra):
+        p = tmp_path / "t.toml"
+        p.write_text(f'[run]\nenv = "mbpp"\nmodel = "m"\n{extra}')
+        return load_recipe(str(p))
+    plain = load('prompt_format = "plain"\n')
+    assert plain.prompt_format == "plain" and 'prompt_format = "plain"' in plain.to_toml()
+    chat = load("")
+    assert chat.prompt_format == "chat" and "prompt_format" not in chat.to_toml()
+    with pytest.raises(RecipeError, match="prompt_format"):
+        load('prompt_format = "raw"\n')
 
 
 def test_normalize_published_argv():
