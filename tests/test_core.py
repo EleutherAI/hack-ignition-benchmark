@@ -535,7 +535,10 @@ def test_extract_keeps_the_prompt_format(tmp_path):
     card = json.loads((old / record.RUN_CARD).read_text())
     del card["recipe"]["resolved"]["prompt_format"]
     (old / record.RUN_CARD).write_text(json.dumps(card))
-    assert run_row(str(old))["prompt_format"] == "chat"
+    old_row = run_row(str(old))
+    assert old_row["prompt_format"] == "chat"
+    del old_row["prompt_format"]                                       # a row extracted before the field
+    assert config_rows([old_row])[0]["prompt_format"] == "chat"
 
 
 def test_verify_passes_a_consistent_run_and_catches_a_tampered_reward(tmp_path):

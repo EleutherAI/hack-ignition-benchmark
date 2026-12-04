@@ -210,7 +210,7 @@ def config_rows(runs: list[dict]) -> list[dict]:
         r0 = rs[0]
         out.append({"family": fam, "config": cfg, "extends": None, "model": r0["model"]["label"],
                     "model_id": r0["model"]["id"], "model_revision": r0["model"]["revision"],
-                    "prompt": r0["prompt"], "prompt_suffix": r0["prompt_suffix"], "prompt_format": r0["prompt_format"],
+                    "prompt": r0["prompt"], "prompt_suffix": r0["prompt_suffix"], "prompt_format": r0.get("prompt_format", "chat"),
                     "environment": r0["environment"],
                     "recipe": {k: v for k, v in r0["recipe"].items() if k != "max_steps"},
                     "composition": r0["composition"], "intervention": r0["intervention"],
