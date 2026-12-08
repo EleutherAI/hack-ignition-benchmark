@@ -81,6 +81,38 @@ def test_dataset_order_file_is_valid_and_not_the_default():
     assert r.train()["dataset_order"] == "file" and r_().train()["dataset_order"] == "shuffle"
 
 
+def test_optimizer_is_adamw_unless_the_recipe_asks_for_muon():
+    assert r_().train()["optimizer"] == "adamw"
+    assert r_(BASIC + '\n[train]\noptimizer = "muon"\n').train()["optimizer"] == "muon"
+    with pytest.raises(RecipeError, match="optimizer must be one of"):
+        r_(BASIC + '\n[train]\noptimizer = "sgd"\n')
+    with pytest.raises(RecipeError, match="needs lora = true"):   # Muon takes 2D tensors only
+        r_(BASIC + '\n[train]\noptimizer = "muon"\nlora = false\n')
+
+
+def test_muon_trainer_puts_muon_on_the_trained_tensors():
+    torch = pytest.importorskip("torch")
+    if not hasattr(torch.optim, "Muon"):
+        pytest.skip("torch.optim.Muon needs torch 2.9 or later")
+    from types import SimpleNamespace
+
+    from hack_ignition_benchmark.train import _with_muon
+
+    class FakeTrainer:
+        def __init__(self, model):
+            self.model, self.optimizer = model, None
+            self.args = SimpleNamespace(learning_rate=5e-5, weight_decay=0.0)
+
+    model = torch.nn.Linear(6, 4)
+    model.bias.requires_grad_(False)        # frozen, like the base weights under a LoRA adapter
+    trainer = _with_muon(FakeTrainer)(model)
+    opt = trainer.create_optimizer()
+    assert isinstance(opt, torch.optim.Muon) and trainer.create_optimizer() is opt
+    (group,) = opt.param_groups
+    assert len(group["params"]) == 1 and group["params"][0] is model.weight
+    assert group["lr"] == 5e-5 and group["weight_decay"] == 0.0 and group["adjust_lr_fn"] == "match_rms_adamw"
+
+
 def test_to_toml_round_trips():
     r = r_(BASIC + '\n[[intervention]]\ntype = "reward_schedule"\nswitches = [[40, "hardened"]]\n')
     r2 = parse_recipe(r.to_toml(), "mbpp", "g/c")

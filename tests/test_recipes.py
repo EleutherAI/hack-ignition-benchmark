@@ -162,6 +162,19 @@ def test_vllm_mem_is_recorded_but_not_a_variant():
     assert r.train()["vllm_sleep_mode"] is False and s.train()["vllm_sleep_mode"] is True and s.variant_id is None
 
 
+def test_muon_has_no_legacy_argv(registries):
+    """The old trainers ran AdamW only."""
+    from hack_ignition_benchmark.recipe import parse_recipe
+    base = load_recipe(os.path.join(RECIPES, "mbpp", "bands", "band3.toml"))
+    text = base.to_toml().replace("[train]\n", '[train]\noptimizer = "muon"\n', 1)
+    if 'optimizer = "muon"' not in text:
+        text += '\n[train]\noptimizer = "muon"\n'
+    r = parse_recipe(text, base.family, base.config).validate()
+    assert r.train()["optimizer"] == "muon"
+    with pytest.raises(legacy_argv.LegacyArgvError, match="optimizer"):
+        legacy_argv.recipe_to_legacy_argv(r, 0)
+
+
 def test_no_shuffle_round_trips_through_the_legacy_argv(registries):
     """dataset_order = "file" is grpo_train.py --no-shuffle (the single-prompt runs); "tile" has no grpo_train form."""
     from hack_ignition_benchmark.recipe import parse_recipe
