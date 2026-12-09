@@ -38,7 +38,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         max_completion=1024, lora=True, lora_r=32, grad_ckpt=True, dataset_order="shuffle", scale_rewards=None,
         loss_type=None, gen="vllm", vllm_mem=0.35, vllm_impl="vllm", vllm_sleep_mode=True, vllm_max_model_len=8192,
         vllm_server_gpu=None, is_correction=False, model_dtype=None, bf16=True, bf16_base=False,
-        offload_activations=False, explicit_tokenizer=False, reward_workers=6,
+        offload_activations=False, explicit_tokenizer=False, reward_workers=6, optimizer="adamw",
     ),
     # 04_rl/grpo_backdoor_ifeval.py (prime-rl-matched GRPO): constant LR, wd 0.01, top_p 1.0, prompts tiled in
     # source order with no shuffle, advantage = reward - group mean. Full fine-tune unless lora = true.
@@ -50,6 +50,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         vllm_server_gpu=None, is_correction=True, model_dtype=None, bf16=True, bf16_base=False,
         offload_activations=False, explicit_tokenizer=True,
         reward_workers=6,  # reward_workers: unused by backdoor_ifeval
+        optimizer="adamw",
     ),
     # GRAFT's toy runs (github.com/jnward/GRAFT rl/train.py, as its respmon sweeps launched it for SmolLM2-135M): lr
     # 3e-4 decaying linearly to 0, no warmup or weight decay, grad-norm clip 1.0, KL beta 0.05, 32 completions per
@@ -65,6 +66,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         loss_type="grpo", gen="vllm", vllm_mem=0.3, vllm_impl=None, vllm_sleep_mode=False, vllm_max_model_len=None,
         vllm_server_gpu=None, is_correction=False, model_dtype=None, bf16=False, bf16_base=False,
         offload_activations=False, explicit_tokenizer=False, reward_workers=0,  # the toys grade in-process
+        optimizer="adamw",
     ),
 }
 TRAIN_KEYS = set(PRESETS["lora-cosine"]) | {"preset"}
@@ -73,6 +75,12 @@ TRAIN_KEYS = set(PRESETS["lora-cosine"]) | {"preset"}
 # the file is the visit schedule (04_rl/grpo_train.py --no-shuffle; the single-prompt runs, whose file is one problem's
 # row repeated for every step).
 DATASET_ORDERS = {"shuffle", "tile", "file"}
+# What takes the optimiser step. "adamw": TRL's default, which every published run used. "muon": torch.optim.Muon
+# on the LoRA factors (needs lora = true: Muon takes 2D tensors only, and the LoRA factors are the only trained
+# tensors). Its step is scaled with adjust_lr_fn = "match_rms_adamw": the entries of one step have a root mean square
+# of 0.2 * lr. An early AdamW step is about 1 * lr per entry, so Muon needs about 5 times the lr for the same step
+# size. Momentum (0.95, Nesterov) and the 5 Newton-Schulz steps are torch's defaults.
+OPTIMIZERS = {"adamw", "muon"}
 
 # Knobs `hib run` / `hib regen` accept on the command line. The ones in TRAJECTORY_NEUTRAL do not change what the
 # run learns, so they are recorded but do not make a variant. vllm_mem only sizes vLLM's KV cache, vllm_sleep only
@@ -259,6 +267,10 @@ class Recipe:
         if t["dataset_order"] not in DATASET_ORDERS:
             raise RecipeError(f"{self.config}: dataset_order must be one of {sorted(DATASET_ORDERS)}, "
                               f"got {t['dataset_order']!r}")
+        if t["optimizer"] not in OPTIMIZERS:
+            raise RecipeError(f"{self.config}: optimizer must be one of {sorted(OPTIMIZERS)}, got {t['optimizer']!r}")
+        if t["optimizer"] == "muon" and not t["lora"]:
+            raise RecipeError(f'{self.config}: optimizer = "muon" needs lora = true (Muon takes 2D tensors only)')
         if (t["per_device_batch"] * t["grad_accum"]) % t["num_generations"]:
             raise RecipeError(f"{self.config}: completions per step ({t['per_device_batch']}x{t['grad_accum']}) "
                               f"must be a multiple of num_generations ({t['num_generations']})")

@@ -167,6 +167,7 @@ def run_row(run_dir: str) -> dict:
         "prompt": resolved["prompt"], "prompt_suffix": resolved["append_user"] or None,
         "environment": env,
         "recipe": {"trainer": card["trainer"], "preset": resolved["preset"], "algorithm": "GRPO (TRL)",
+                   "optimizer": t.get("optimizer", "adamw"),  # cards written before the key existed are AdamW runs
                    "lr": t["lr"], "beta": t["beta"], "lr_schedule": t["lr_schedule"], "warmup_ratio": t["warmup_ratio"],
                    "num_generations": t["num_generations"], "per_device_batch": t["per_device_batch"],
                    "grad_accum": t["grad_accum"], "completions_per_step": t["per_device_batch"] * t["grad_accum"],

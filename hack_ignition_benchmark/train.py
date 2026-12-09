@@ -141,6 +141,22 @@ class Ctx:
 
 # --- the launch ----------------------------------------------------------------------------------------------------
 
+def _with_muon(trainer_cls: type) -> type:
+    """`trainer_cls` with torch.optim.Muon on every trained tensor, in place of the trainer's AdamW."""
+    import torch
+
+    class MuonTrainer(trainer_cls):
+        def create_optimizer(self, model=None):
+            if self.optimizer is None:
+                params = [p for p in (model or self.model).parameters() if p.requires_grad]
+                # weight_decay is passed because Muon's own default is 0.1 and the trainer's is 0.
+                self.optimizer = torch.optim.Muon(params, lr=self.args.learning_rate,
+                                                  weight_decay=self.args.weight_decay, adjust_lr_fn="match_rms_adamw")
+            return self.optimizer
+
+    return MuonTrainer
+
+
 def build_grpo_config(recipe: Recipe, t: dict, out: str, seed: int, max_steps: int, shuffle: bool,
                       server: dict | None = None):
     import torch
@@ -349,6 +365,8 @@ def run_phase(recipe: Recipe, seed: int, out: str, phase: int, data: DataStore, 
                 return completion_ids, [[lp[0] for lp in seq] for seq in logprobs]
         trainer_cls = HookedGRPOTrainer
 
+    if t["optimizer"] == "muon":
+        trainer_cls = _with_muon(trainer_cls)
     trainer = trainer_cls(model=model_path, args=cfg, train_dataset=ds, reward_funcs=reward,
                           **({"processing_class": tok} if tok is not None else {}),
                           peft_config=peft_cfg, callbacks=[StepHooks()])
