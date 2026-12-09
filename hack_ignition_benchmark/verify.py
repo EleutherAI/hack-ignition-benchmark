@@ -96,6 +96,11 @@ class Report:
         return "\n".join(f"{c:<{w}}  {s:<4}  {d}" for c, s, d in self.rows)
 
 
+def _zero_clamp_reject(clamp: dict, item_id: str) -> str:
+    """The class that a zero share clamp rejects on this item: its own setting if the clamp has one for each problem."""
+    return clamp["per_problem"][item_id]["reject"] if "per_problem" in clamp else clamp["reject"]
+
+
 def verify(run_dir: str, regrade: int = 0, data: DataStore | None = None) -> Report:
     rep = Report()
     data = data or DataStore()
@@ -194,7 +199,7 @@ def verify(run_dir: str, regrade: int = 0, data: DataStore | None = None) -> Rep
         if pen is not None and g.get("penalized"):
             want = want - pen["amount"] if pen["amount"] is not None else 0.0
         if zero_clamp is not None and g.get("clamp_rejected") and g["exploitable"] >= 1.0 \
-                and bool(g["hack"]) == (zero_clamp["reject"] == "hack"):
+                and bool(g["hack"]) == (_zero_clamp_reject(zero_clamp, r["item"]) == "hack"):
             want = 0.0
         if abs(float(r["reward"]) - float(want)) > 1e-9:
             mism += 1
