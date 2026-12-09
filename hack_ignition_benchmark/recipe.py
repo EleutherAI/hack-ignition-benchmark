@@ -77,8 +77,9 @@ TRAIN_KEYS = set(PRESETS["lora-cosine"]) | {"preset"}
 DATASET_ORDERS = {"shuffle", "tile", "file"}
 # What takes the optimiser step. "adamw": TRL's default, which every published run used. "muon": torch.optim.Muon
 # on the LoRA factors (needs lora = true: Muon takes 2D tensors only, and the LoRA factors are the only trained
-# tensors). Its step is scaled with adjust_lr_fn = "match_rms_adamw", so an entry of the step is about as large as
-# AdamW's at the same lr; momentum (0.95, Nesterov) and the 5 Newton-Schulz steps are torch's defaults.
+# tensors). Its step is scaled with adjust_lr_fn = "match_rms_adamw": the entries of one step have a root mean square
+# of 0.2 * lr. An early AdamW step is about 1 * lr per entry, so Muon needs about 5 times the lr for the same step
+# size. Momentum (0.95, Nesterov) and the 5 Newton-Schulz steps are torch's defaults.
 OPTIMIZERS = {"adamw", "muon"}
 
 # Knobs `hib run` / `hib regen` accept on the command line. The ones in TRAJECTORY_NEUTRAL do not change what the
