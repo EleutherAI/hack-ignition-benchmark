@@ -33,7 +33,10 @@ def stage(rows_dir: str, family: str, stage_dir: str, base_dir: str | None = Non
         raise FileNotFoundError(f"no rows under {rows_dir}/{source_family or family}/runs.jsonl (run `hib extract` first)")
     for r in src:
         r["family"] = family
+        r.setdefault("prompt_format", "chat")    # rows extracted before the field
     base = _read(os.path.join(base_dir, "families", family, "runs.jsonl")) if base_dir else []
+    for r in base:     # rows published before prompt_format are chat; give every staged row the same fields
+        r.setdefault("prompt_format", "chat")
     have = {r["run"] for r in base}
     clash = sorted(r["run"] for r in src if r["run"] in have)
     if clash and not replace:
@@ -46,6 +49,8 @@ def stage(rows_dir: str, family: str, stage_dir: str, base_dir: str | None = Non
         for r in rows:
             f.write(json.dumps(r) + "\n")
     base_cfg = {c["config"]: c for c in _read(os.path.join(base_dir, "families", family, "configs.jsonl"))} if base_dir else {}
+    for c in base_cfg.values():
+        c.setdefault("prompt_format", "chat")
     new_cfg = {c["config"]: c for c in config_rows(src)}
     cfgs = {**base_cfg, **new_cfg}
     if base_dir:   # a config that gained seeds: rebuild its aggregate from all its rows
