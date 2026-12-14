@@ -364,7 +364,8 @@ class _ClampEnv(_Env):
 def _clamp(mode, reject, f, seed=3):
     iv, events = ShareClamp(mode=mode, reject=reject, f=f), _Events()
     iv.setup(types.SimpleNamespace(events=events, seed=seed, env=_ClampEnv(), tokenizer=_Tok(),
-                                   items=[{"problem": "p", "user": "Write f"}]))
+                                   items=[{"problem": "p", "user": "Write f"}],
+                                   recipe=types.SimpleNamespace(prompt_format="chat")))
     return iv, events
 
 
@@ -452,10 +453,13 @@ def test_share_clamp_holdout_refuses_a_tokenizer_that_parses_responses():
     parsing = _Tok()
     parsing.response_template = "x"
     ctx = types.SimpleNamespace(events=_Events(), seed=3, env=_ClampEnv(), tokenizer=parsing,
-                                items=[{"problem": "p", "user": "Write f"}])
+                                items=[{"problem": "p", "user": "Write f"}],
+                                recipe=types.SimpleNamespace(prompt_format="chat"))
     ShareClamp(mode="zero", reject="clean", f=0.5).setup(ctx)
     with pytest.raises(ValueError, match="parse"):
         ShareClamp(mode="holdout", reject="clean", f=0.5).setup(ctx)
+    ctx.recipe.prompt_format = "plain"      # TRL does not parse the completions of a plain prompt
+    ShareClamp(mode="holdout", reject="clean", f=0.5).setup(ctx)
 
 
 def test_share_clamp_must_be_the_only_intervention():

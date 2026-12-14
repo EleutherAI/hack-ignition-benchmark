@@ -360,7 +360,9 @@ class ShareClamp(Intervention):
         if self.mode != "holdout":
             return
         tok = ctx.tokenizer
-        if getattr(tok, "response_template", None) is not None or getattr(tok, "response_schema", None) is not None:
+        # TRL parses responses only for chat prompts. A plain completion is the decoded text that holdout grades.
+        parses = getattr(tok, "response_template", None) is not None or getattr(tok, "response_schema", None) is not None
+        if parses and ctx.recipe.prompt_format == "chat":
             raise ValueError("share_clamp holdout grades the decoded completion, but this tokenizer makes TRL parse "
                              "responses, so the reward would see a different text")
         self.by_id = {ctx.env.item_id(it): it for it in ctx.items}
