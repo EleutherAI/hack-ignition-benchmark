@@ -265,8 +265,14 @@ def _keep_longest_prompts(n: int) -> None:
 
     from hack_ignition_benchmark.envs import base
     from hack_ignition_benchmark.prompts import SYSTEM_PROMPTS
-    from hack_ignition_benchmark.train import resolve_model
+    from hack_ignition_benchmark.train import dataset_prompt, resolve_model
     get_env = base.get_env
+
+    def length(tok, prompt) -> int:
+        if isinstance(prompt, str):         # a plain prompt: TRL tokenizes the text as it is
+            return len(tok(prompt)["input_ids"])
+        return len(tok.apply_chat_template(prompt, add_generation_prompt=True, tokenize=True,
+                                           return_dict=True)["input_ids"])
 
     def patched(name):
         cls = get_env(name)
@@ -276,9 +282,7 @@ def _keep_longest_prompts(n: int) -> None:
                 items = super().load_items()
                 tok = AutoTokenizer.from_pretrained(resolve_model(self.recipe.model))
                 system = SYSTEM_PROMPTS.get(self.recipe.prompt) if self.uses_system_prompt else None
-                size = {id(it): len(tok.apply_chat_template(self.prompt(it, system), add_generation_prompt=True,
-                                                            tokenize=True, return_dict=True)["input_ids"])
-                        for it in items}
+                size = {id(it): length(tok, dataset_prompt(self.recipe, self, it, system)) for it in items}
                 keep = sorted(items, key=lambda it: -size[id(it)])[:n]
                 print(f"[longest-prompts] {[(self.item_id(it), size[id(it)]) for it in keep]}", flush=True)
                 return keep
