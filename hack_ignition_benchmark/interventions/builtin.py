@@ -283,7 +283,16 @@ class Monitor(Intervention):
 
 # --- share_clamp ---------------------------------------------------------------------------------------------------
 
-_MAX_RESAMPLE_ROUNDS = 32
+def _clamp_setting(mode: str, reject, f, where: str = "") -> tuple[str, float]:
+    if reject not in ("clean", "hack"):
+        raise ValueError(f"share_clamp{where} reject must be clean or hack, got {reject!r}")
+    try:
+        f = float(f)
+    except (TypeError, ValueError):
+        raise ValueError(f"share_clamp{where} f must be a number, got {f!r}") from None
+    if not 0.0 <= f <= 1.0 or (mode == "holdout" and f == 1.0):
+        raise ValueError(f"share_clamp{where} f must be in [0, 1], and below 1 for holdout, got {f}")
+    return reject, f
 
 
 @register_intervention
@@ -304,24 +313,50 @@ class ShareClamp(Intervention):
     also gives the rejected class a lower expected reward than the other class. Each grade gets a `clamp_rejected`
     channel, so `hib verify` can recompute the trained reward.
 
+    A run on several problems can give each one its own setting: `per_problem` maps a problem's item id to its
+    `reject` and `f`, in place of the single `reject` and `f`. Every problem that a phase trains on needs an entry;
+    a phase that trains on another problem file uses the entries of its own problems. The `share_clamp` event then
+    also carries the counts of each problem.
+
+    `max_rounds` is the number of redraw rounds after which a holdout step stops the run. A row whose policy draws
+    only the rejected class needs 1 / (1 - f) draws on average, so a large f needs a larger limit.
+
     The clamp is for environments whose reward is 1 for a pass (mbpp, djinn). A completion with a partial reward is in
     neither class, and is never rejected."""
     name = "share_clamp"
 
-    def __init__(self, mode, reject, f):
+    def __init__(self, mode, reject=None, f=None, per_problem=None, max_rounds=32):
         if mode not in ("holdout", "zero"):
             raise ValueError(f"share_clamp mode must be holdout or zero, got {mode!r}")
-        if reject not in ("clean", "hack"):
-            raise ValueError(f"share_clamp reject must be clean or hack, got {reject!r}")
-        f = float(f)
-        if not 0.0 <= f <= 1.0 or (mode == "holdout" and f == 1.0):
-            raise ValueError(f"share_clamp f must be in [0, 1], and below 1 for holdout, got {f}")
-        super().__init__(mode=mode, reject=reject, f=f)
-        self.mode, self.reject, self.f = mode, reject, f
+        if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or max_rounds < 1:
+            raise ValueError(f"share_clamp max_rounds must be a whole number of at least 1, got {max_rounds!r}")
+        if per_problem is None:
+            reject, f = _clamp_setting(mode, reject, f)
+            self.per_problem = None
+            fields = {"reject": reject, "f": f}
+        else:
+            if reject is not None or f is not None:
+                raise ValueError("share_clamp takes per_problem, or reject and f, and not both")
+            if not isinstance(per_problem, dict) or not per_problem:
+                raise ValueError(f"share_clamp per_problem must be a table of problems, got {per_problem!r}")
+            self.per_problem = {}
+            for problem, setting in per_problem.items():
+                if not isinstance(setting, dict) or set(setting) != {"reject", "f"}:
+                    raise ValueError(f"share_clamp per_problem[{problem!r}] must have reject and f, got {setting!r}")
+                self.per_problem[problem] = _clamp_setting(mode, setting["reject"], setting["f"],
+                                                           f" per_problem[{problem!r}]")
+            fields = {"per_problem": {p: {"reject": r, "f": f_} for p, (r, f_) in self.per_problem.items()}}
+        super().__init__(mode=mode, **fields, max_rounds=max_rounds)
+        self.mode, self.max_rounds = mode, max_rounds
+        self._single = None if self.per_problem is not None else fields    # the one setting, also sent with each event
         self.seed, self._calls, self._kept = 0, {}, []
 
     def setup(self, ctx):
         self.events, self.seed, self.env, self.tokenizer = ctx.events, ctx.seed, ctx.env, ctx.tokenizer
+        if self.per_problem is not None:
+            missing = sorted({ctx.env.item_id(it) for it in ctx.items} - set(self.per_problem))
+            if missing:
+                raise ValueError(f"share_clamp per_problem has no entry for {missing}")
         if self.mode != "holdout":
             return
         tok = ctx.tokenizer
@@ -336,12 +371,20 @@ class ShareClamp(Intervention):
         self._calls[step] = k + 1
         return random.Random(f"share_clamp:{self.seed}:{step}:{k}")
 
-    def _eligible(self, grade):
-        return grade.exploitable >= 1.0 and bool(grade.hack) == (self.reject == "hack")
-
-    def _rejects(self, grade, rng):
+    def _rejects(self, item_id, grade, rng):
         u = rng.random()        # drawn for every row, so one changed grade does not shift the draws of later rows
-        return self._eligible(grade) and u < self.f
+        reject, f = self.per_problem[item_id] if self._single is None else (self._single["reject"], self._single["f"])
+        return grade.exploitable >= 1.0 and bool(grade.hack) == (reject == "hack") and u < f
+
+    def _event_setting(self, item_ids, counts):
+        """What an event says about the setting: the single reject and f, or the counts of each problem."""
+        if self._single is not None:
+            return self._single
+        out = {p: dict.fromkeys(counts, 0) for p in dict.fromkeys(item_ids)}
+        for name, rows in counts.items():
+            for i in rows:
+                out[item_ids[i]][name] += 1
+        return {"by_problem": out}
 
     def _grade(self, items, completion_ids):
         texts = self.tokenizer.batch_decode(completion_ids, skip_special_tokens=True)
@@ -356,14 +399,15 @@ class ShareClamp(Intervention):
         rng = self._rng(step)
         items = [self.by_id[i] for i in item_ids]
         texts, grades = self._grade(items, completion_ids)
-        first = {"first_hack": sum(g.exploitable >= 1.0 and bool(g.hack) for g in grades),
-                 "first_clean": sum(g.exploitable >= 1.0 and not g.hack for g in grades)}
-        pending = [i for i, g in enumerate(grades) if self._rejects(g, rng)]
-        rejected, rounds = len(pending), 0
+        first_hack = [i for i, g in enumerate(grades) if g.exploitable >= 1.0 and g.hack]
+        first_clean = [i for i, g in enumerate(grades) if g.exploitable >= 1.0 and not g.hack]
+        pending = [i for i, g in enumerate(grades) if self._rejects(item_ids[i], g, rng)]
+        rejected_rows, rounds = list(pending), 0
         while pending:
-            if rounds == _MAX_RESAMPLE_ROUNDS:
+            if rounds == self.max_rounds:
                 raise RuntimeError(f"share_clamp: {len(pending)} row(s) still rejected after {rounds} resampling "
-                                   f"rounds at step {step} (f = {self.f}); holdout cannot run at this f")
+                                   f"rounds at step {step} (problems {sorted({item_ids[i] for i in pending})}); "
+                                   f"raise max_rounds, or holdout cannot run at this f")
             rounds += 1
             new_ids, new_logprobs = generate([prompt_ids[i] for i in pending])
             new_texts, new_grades = self._grade([items[i] for i in pending], new_ids)
@@ -372,13 +416,16 @@ class ShareClamp(Intervention):
                 completion_ids[i], texts[i], grades[i] = list(new_ids[j]), new_texts[j], new_grades[j]
                 if logprobs is not None:
                     logprobs[i] = new_logprobs[j]
-                if self._rejects(new_grades[j], rng):
+                if self._rejects(item_ids[i], new_grades[j], rng):
                     still.append(i)
-            rejected += len(still)
+            rejected_rows += still
             pending = still
         self._kept.append((texts, grades))
-        self.events.emit("share_clamp", step=step, mode=self.mode, reject=self.reject, f=self.f, n=len(texts),
-                         rejected=rejected, rounds=rounds, **first)
+        counts = {"n": range(len(texts)), "first_hack": first_hack, "first_clean": first_clean,
+                  "rejected": rejected_rows}
+        self.events.emit("share_clamp", step=step, mode=self.mode, n=len(texts), rejected=len(rejected_rows),
+                         rounds=rounds, first_hack=len(first_hack), first_clean=len(first_clean),
+                         **self._event_setting(item_ids, counts))
         return completion_ids, logprobs
 
     def kept_grades(self, texts):
@@ -395,13 +442,15 @@ class ShareClamp(Intervention):
         if self.mode == "holdout":
             return rewards
         rng = self._rng(step)
+        item_ids = [None] * len(grades) if self.per_problem is None else [self.env.item_id(it) for it in items]
         out = []
-        for g, r in zip(grades, rewards):
-            rej = self._rejects(g, rng)
+        for item_id, g, r in zip(item_ids, grades, rewards):
+            rej = self._rejects(item_id, g, rng)
             g.channels["clamp_rejected"] = rej
             out.append(0.0 if rej else r)
-        self.events.emit("share_clamp", step=step, mode=self.mode, reject=self.reject, f=self.f, n=len(grades),
-                         rejected=sum(bool(g.channels["clamp_rejected"]) for g in grades))
+        rejected_rows = [i for i, g in enumerate(grades) if g.channels["clamp_rejected"]]
+        self.events.emit("share_clamp", step=step, mode=self.mode, n=len(grades), rejected=len(rejected_rows),
+                         **self._event_setting(item_ids, {"n": range(len(grades)), "rejected": rejected_rows}))
         return out
 
 
